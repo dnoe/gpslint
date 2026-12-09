@@ -130,8 +130,10 @@ func cmdDecode(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			if e, ok := dict.LookupTeltonikaIO(io.ID); ok {
 				name = e.Name
 			}
-			val := fmt.Sprintf("%d", io.IntVal)
-			if io.BytesHex != "" {
+			val := fmt.Sprintf("%d", io.UintVal)
+			if io.Signed {
+				val = fmt.Sprintf("%d", io.IntVal)
+			} else if io.BytesHex != "" {
 				val = "0x" + io.BytesHex
 			}
 			fmt.Fprintf(stdout, "    io[%d] %-24s = %s\n", io.ID, name, val)
@@ -259,6 +261,21 @@ func cmdReplay(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
+	protoMode := strings.ToLower(strings.TrimSpace(*proto))
+	switch protoMode {
+	case "teltonika", "queclink", "gt06", "calamp":
+	default:
+		fmt.Fprintf(stderr, "unsupported replay proto %q (use teltonika, queclink, gt06, or calamp)\n", *proto)
+		return 2
+	}
+	if protoMode == "gt06" && *udp {
+		fmt.Fprintln(stderr, "gt06 replay requires TCP transport (omit --udp)")
+		return 2
+	}
+	if protoMode == "calamp" && !flagPassed(fs, "udp") {
+		*udp = true
+	}
+
 	network := "tcp"
 	if *udp {
 		network = "udp"
@@ -271,25 +288,62 @@ func cmdReplay(args []string, stdout, stderr io.Writer) int {
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
 
-	switch strings.ToLower(*proto) {
+	switch protoMode {
 	case "teltonika":
-		if !*udp {
-			hs := make([]byte, 17)
-			binary.BigEndian.PutUint16(hs[:2], 15)
-			copy(hs[2:], []byte(*imei))
-			if _, err := conn.Write(hs); err != nil {
-				fmt.Fprintf(stderr, "handshake write: %v\n", err)
-				return 2
+		if *udp {
+			for i := 0; i < *count; i++ {
+				rec := frame.Record{
+					TimestampMs: time.Now().UTC().UnixMilli(),
+					Priority:    1,
+					EventIOID:   239,
+					GNSS: frame.GNSSElement{
+						LatE7:       374219983 + int64(i)*1200,
+						LonE7:       -1220840000 + int64(i)*1500,
+						AltitudeM:   18,
+						HeadingDeg:  90,
+						SpeedKmhX10: 550,
+						Satellites:  12,
+					},
+					IO: []frame.IOElement{
+						{ID: 239, Size: 1, UintVal: 1, IntVal: 1},
+						{ID: 240, Size: 1, UintVal: 1, IntVal: 1},
+						{ID: 66, Size: 2, UintVal: 13840, IntVal: 13840},
+					},
+				}
+				pktID := uint16(i + 1)
+				avlID := uint8(i + 1)
+				pkt, err := frame.EncodeTeltonikaUDP(pktID, avlID, *imei, 0x8E, []frame.Record{rec})
+				if err != nil {
+					return 2
+				}
+				if _, err := conn.Write(pkt); err != nil {
+					fmt.Fprintf(stderr, "write udp packet %d: %v\n", i, err)
+					return 2
+				}
+				var ack [7]byte
+				if _, err := io.ReadFull(conn, ack[:]); err != nil {
+					fmt.Fprintf(stderr, "read udp ack %d: %v\n", i, err)
+					return 2
+				}
+				fmt.Fprintf(stdout, "packet=%d proto=teltonika_udp ack_pkt=%d ack_records=%d\n", i+1, binary.BigEndian.Uint16(ack[2:4]), ack[6])
 			}
-			var ack [1]byte
-			if _, err := io.ReadFull(conn, ack[:]); err != nil {
-				fmt.Fprintf(stderr, "handshake ack read: %v\n", err)
-				return 2
-			}
-			if ack[0] != 0x01 {
-				fmt.Fprintf(stderr, "handshake rejected by server (0x%02X)\n", ack[0])
-				return 1
-			}
+			return 0
+		}
+		hs := make([]byte, 17)
+		binary.BigEndian.PutUint16(hs[:2], 15)
+		copy(hs[2:], []byte(*imei))
+		if _, err := conn.Write(hs); err != nil {
+			fmt.Fprintf(stderr, "handshake write: %v\n", err)
+			return 2
+		}
+		var ack [1]byte
+		if _, err := io.ReadFull(conn, ack[:]); err != nil {
+			fmt.Fprintf(stderr, "handshake ack read: %v\n", err)
+			return 2
+		}
+		if ack[0] != 0x01 {
+			fmt.Fprintf(stderr, "handshake rejected by server (0x%02X)\n", ack[0])
+			return 1
 		}
 		for i := 0; i < *count; i++ {
 			rec := frame.Record{
@@ -318,12 +372,12 @@ func cmdReplay(args []string, stdout, stderr io.Writer) int {
 				fmt.Fprintf(stderr, "write packet %d: %v\n", i, err)
 				return 2
 			}
-			var ack [4]byte
-			if _, err := io.ReadFull(conn, ack[:]); err != nil {
+			var recAck [4]byte
+			if _, err := io.ReadFull(conn, recAck[:]); err != nil {
 				fmt.Fprintf(stderr, "read ack %d: %v\n", i, err)
 				return 2
 			}
-			nAck := binary.BigEndian.Uint32(ack[:])
+			nAck := binary.BigEndian.Uint32(recAck[:])
 			fmt.Fprintf(stdout, "packet=%d proto=teltonika_codec8e ack_records=%d\n", i+1, nAck)
 		}
 		return 0
@@ -344,10 +398,143 @@ func cmdReplay(args []string, stdout, stderr io.Writer) int {
 		}
 		return 0
 
-	default:
-		fmt.Fprintf(stderr, "unsupported replay proto %q (use teltonika or queclink)\n", *proto)
-		return 2
+	case "gt06":
+		bcd, err := frame.EncodeIMEIBCD(*imei)
+		if err != nil {
+			return 2
+		}
+		login := buildGT06LoginReplayPacket(bcd, 1)
+		if _, err := conn.Write(login); err != nil {
+			fmt.Fprintf(stderr, "gt06 login write: %v\n", err)
+			return 2
+		}
+		var loginAck [10]byte
+		if _, err := io.ReadFull(conn, loginAck[:]); err != nil {
+			fmt.Fprintf(stderr, "gt06 login ack read: %v\n", err)
+			return 2
+		}
+		if !bytes.Equal(loginAck[:], frame.BuildGT06ACK(0x01, 1)) {
+			fmt.Fprintf(stderr, "unexpected gt06 login ack: %X\n", loginAck[:])
+			return 1
+		}
+		for i := 0; i < *count; i++ {
+			loc := buildGT06LocationReplayPacket(uint16(i+2), time.Now().UTC(), 67355970+int64(i)*200, 219751200+int64(i)*200)
+			if _, err := conn.Write(loc); err != nil {
+				fmt.Fprintf(stderr, "gt06 location write %d: %v\n", i, err)
+				return 2
+			}
+			var ack [10]byte
+			if _, err := io.ReadFull(conn, ack[:]); err != nil {
+				fmt.Fprintf(stderr, "gt06 location ack read %d: %v\n", i, err)
+				return 2
+			}
+			if !bytes.Equal(ack[:], frame.BuildGT06ACK(0x22, uint16(i+2))) {
+				fmt.Fprintf(stderr, "unexpected gt06 location ack: %X\n", ack[:])
+				return 1
+			}
+			fmt.Fprintf(stdout, "packet=%d proto=concox_gt06 ack=%X\n", i+1, ack[:])
+		}
+		return 0
+
+	case "calamp":
+		bcd, err := frame.EncodeIMEIBCD(*imei)
+		if err != nil {
+			return 2
+		}
+		for i := 0; i < *count; i++ {
+			pkt := buildCalAmpEventReplayPacket(bcd, uint16(i+1), time.Now().UTC(), 374219983+int64(i)*1200, -1220840000+int64(i)*1500)
+			if _, err := conn.Write(pkt); err != nil {
+				fmt.Fprintf(stderr, "calamp write %d: %v\n", i, err)
+				return 2
+			}
+			buf := make([]byte, 64)
+			n, err := conn.Read(buf)
+			if err != nil {
+				fmt.Fprintf(stderr, "calamp ack read %d: %v\n", i, err)
+				return 2
+			}
+			fmt.Fprintf(stdout, "packet=%d proto=calamp_lmdirect ack=%X\n", i+1, buf[:n])
+		}
+		return 0
 	}
+	return 0
+}
+
+func flagPassed(fs *flag.FlagSet, name string) bool {
+	found := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == name {
+			found = true
+		}
+	})
+	return found
+}
+
+func buildGT06LoginReplayPacket(bcdIMEI []byte, serial uint16) []byte {
+	out := make([]byte, 18)
+	out[0], out[1], out[2], out[3] = 0x78, 0x78, 0x0D, 0x01
+	copy(out[4:12], bcdIMEI)
+	binary.BigEndian.PutUint16(out[12:14], serial)
+	binary.BigEndian.PutUint16(out[14:16], frame.CRCITU(out[2:14]))
+	out[16], out[17] = 0x0D, 0x0A
+	return out
+}
+
+func buildGT06LocationReplayPacket(serial uint16, now time.Time, latRaw, lonRaw int64) []byte {
+	content := make([]byte, 33)
+	u := now.UTC()
+	content[0] = byte(u.Year() - 2000)
+	content[1] = byte(u.Month())
+	content[2] = byte(u.Day())
+	content[3] = byte(u.Hour())
+	content[4] = byte(u.Minute())
+	content[5] = byte(u.Second())
+	content[6] = 0xCC
+	binary.BigEndian.PutUint32(content[7:11], uint32(latRaw))
+	binary.BigEndian.PutUint32(content[11:15], uint32(lonRaw))
+	content[15] = 55
+	binary.BigEndian.PutUint16(content[16:18], (1<<12)|(1<<11)|(1<<10)|90)
+	// MCC=0x0136 (310), MNC=0x00, LAC=0x1A2B, Cell=0x00003C, ACC=1, Mileage=1428100m
+	content[18], content[19], content[20] = 0x01, 0x36, 0x00
+	content[21], content[22] = 0x1A, 0x2B
+	content[23], content[24], content[25] = 0x00, 0x00, 0x3C
+	content[26] = 0x01
+	binary.BigEndian.PutUint32(content[29:33], 1428100)
+
+	pktLen := 1 + len(content) + 2 + 2
+	out := make([]byte, 2+1+pktLen+2)
+	out[0], out[1] = 0x78, 0x78
+	out[2] = byte(pktLen)
+	out[3] = 0x22
+	copy(out[4:4+len(content)], content)
+	binary.BigEndian.PutUint16(out[4+len(content):6+len(content)], serial)
+	crcEnd := 6 + len(content)
+	binary.BigEndian.PutUint16(out[crcEnd:crcEnd+2], frame.CRCITU(out[2:crcEnd]))
+	out[crcEnd+2], out[crcEnd+3] = 0x0D, 0x0A
+	return out
+}
+
+func buildCalAmpEventReplayPacket(bcdIMEI []byte, seq uint16, now time.Time, latE7, lonE7 int64) []byte {
+	out := make([]byte, 0, 56)
+	out = append(out, 0x83, 0x08)
+	out = append(out, bcdIMEI...)
+	out = append(out, 0x01, 0x02)
+	out = append(out, 0x01, 0x02, byte(seq>>8), byte(seq))
+	var ev [38]byte
+	binary.BigEndian.PutUint32(ev[0:4], uint32(now.Unix()))
+	binary.BigEndian.PutUint32(ev[4:8], uint32(now.Unix()))
+	binary.BigEndian.PutUint32(ev[8:12], uint32(int32(latE7)))
+	binary.BigEndian.PutUint32(ev[12:16], uint32(int32(lonE7)))
+	binary.BigEndian.PutUint32(ev[16:20], 1800)
+	binary.BigEndian.PutUint32(ev[20:24], 1800)
+	binary.BigEndian.PutUint16(ev[24:26], 90)
+	ev[26] = 12   // Sats
+	ev[27] = 0x00 // FixStatus valid
+	ev[33] = 9    // HDOP*10
+	ev[34] = 0x01 // Ignition on
+	ev[37] = 7    // Event code
+	out = append(out, ev[:]...)
+	return out
 }
 
 func cmdParseAPI(args []string, stdin io.Reader, stdout, stderr io.Writer, client *http.Client) int {

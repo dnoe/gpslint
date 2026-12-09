@@ -3,9 +3,11 @@ package main
 import (
 	"bytes"
 	"encoding/hex"
+	"net"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dnoe/gpslint/pkg/frame"
 )
@@ -66,5 +68,80 @@ func TestCLISubcommands(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "gpslint") || !strings.Contains(out.String(), "Ignition") {
 		t.Fatalf("unexpected MCP output: %s", out.String())
+	}
+}
+
+func TestReplayProtocols(t *testing.T) {
+	// Unknown proto rejected before dialing
+	var out, errBuf bytes.Buffer
+	if code := run([]string{"replay", "--proto", "bogus", "--target", "127.0.0.1:1"}, strings.NewReader(""), &out, &errBuf, http.DefaultClient); code != 2 {
+		t.Fatalf("expected exit 2 for bogus proto, got %d", code)
+	}
+
+	// Teltonika UDP replay against local loopback PacketConn
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pc.Close()
+	go func() {
+		buf := make([]byte, 2048)
+		_ = pc.SetDeadline(time.Now().Add(3 * time.Second))
+		n, addr, err := pc.ReadFrom(buf)
+		if err != nil {
+			return
+		}
+		fr, err := frame.DecodeTeltonikaUDP(buf[:n])
+		if err != nil {
+			return
+		}
+		ack, _ := hex.DecodeString(fr.AckHex)
+		_, _ = pc.WriteTo(ack, addr)
+	}()
+
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"replay", "--proto", "teltonika", "--udp", "--count", "1", "--target", pc.LocalAddr().String()}, strings.NewReader(""), &out, &errBuf, http.DefaultClient); code != 0 {
+		t.Fatalf("teltonika udp replay failed code=%d stderr=%s", code, errBuf.String())
+	}
+	if !strings.Contains(out.String(), "proto=teltonika_udp") {
+		t.Fatalf("unexpected teltonika udp replay stdout: %s", out.String())
+	}
+
+	// GT06 TCP replay against local loopback Listener
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		_ = c.SetDeadline(time.Now().Add(3 * time.Second))
+		buf := make([]byte, 1024)
+		for i := 0; i < 2; i++ {
+			n, err := c.Read(buf)
+			if err != nil || n == 0 {
+				return
+			}
+			fr, err := frame.DecodeGT06(buf[:n])
+			if err != nil {
+				return
+			}
+			ack, _ := hex.DecodeString(fr.AckHex)
+			_, _ = c.Write(ack)
+		}
+	}()
+
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"replay", "--proto", "gt06", "--count", "1", "--target", ln.Addr().String()}, strings.NewReader(""), &out, &errBuf, http.DefaultClient); code != 0 {
+		t.Fatalf("gt06 replay failed code=%d stderr=%s", code, errBuf.String())
+	}
+	if !strings.Contains(out.String(), "proto=concox_gt06") {
+		t.Fatalf("unexpected gt06 replay stdout: %s", out.String())
 	}
 }

@@ -23,57 +23,96 @@ func BuildCalAmpACK(optsRaw []byte, seq uint16, origMsgType byte) []byte {
 	return out
 }
 
-// DecodeCalAmp parses CalAmp LMDirect UDP/TCP packets (options header + 4B message header + Event/ID report).
-func DecodeCalAmp(raw []byte) (*Frame, error) {
+func parseCalAmpOptions(raw []byte) (pos int, mobileIDBytes []byte, mobileIDType uint8, hasType bool, idOffset int, idLen int, err error) {
 	if len(raw) < 7 {
-		return nil, fmt.Errorf("calamp packet too short (%d bytes)", len(raw))
+		return 0, nil, 0, false, 0, 0, fmt.Errorf("calamp packet too short (%d bytes)", len(raw))
 	}
 	if raw[0]&0x80 == 0 {
-		return nil, fmt.Errorf("calamp options bit 7 (0x80) not set")
+		return 0, nil, 0, false, 0, 0, fmt.Errorf("calamp options bit 7 (0x80) not set")
 	}
-
 	opts := raw[0]
-	pos := 1
-	var deviceID string
+	pos = 1
+
+	// Bit 6 (0x40) chains additional option extension bitmask bytes before option payloads.
+	extMask := opts
+	for extMask&0x40 != 0 {
+		if pos >= len(raw) {
+			return 0, nil, 0, false, 0, 0, fmt.Errorf("truncated option extension byte")
+		}
+		extMask = raw[pos]
+		pos++
+	}
 
 	if opts&0x01 != 0 { // Mobile ID present
 		if pos >= len(raw) {
-			return nil, fmt.Errorf("truncated mobile_id length")
+			return 0, nil, 0, false, 0, 0, fmt.Errorf("truncated mobile_id length")
 		}
-		idLen := int(raw[pos])
+		idLen = int(raw[pos])
 		pos++
 		if pos+idLen > len(raw) {
-			return nil, fmt.Errorf("truncated mobile_id bytes")
+			return 0, nil, 0, false, 0, 0, fmt.Errorf("truncated mobile_id bytes")
 		}
-		deviceID = strings.ToUpper(hex.EncodeToString(raw[pos : pos+idLen]))
-		if len(deviceID) == 15 || (len(deviceID) == 16 && strings.HasPrefix(deviceID, "0")) {
-			trimmed := strings.TrimLeft(deviceID, "0")
-			if len(trimmed) == 15 {
-				deviceID = trimmed
-			}
-		}
+		idOffset = pos
+		mobileIDBytes = raw[pos : pos+idLen]
 		pos += idLen
 	}
 	if opts&0x02 != 0 { // Mobile ID Type present
 		if pos >= len(raw) {
-			return nil, fmt.Errorf("truncated mobile_id_type length")
+			return 0, nil, 0, false, 0, 0, fmt.Errorf("truncated mobile_id_type length")
 		}
 		tLen := int(raw[pos])
-		pos += 1 + tLen
-		if pos > len(raw) {
-			return nil, fmt.Errorf("truncated mobile_id_type bytes")
+		pos++
+		if pos+tLen > len(raw) {
+			return 0, nil, 0, false, 0, 0, fmt.Errorf("truncated mobile_id_type bytes")
 		}
+		if tLen == 1 {
+			mobileIDType = raw[pos]
+			hasType = true
+		}
+		pos += tLen
 	}
 	for _, flag := range []byte{0x04, 0x08, 0x10, 0x20} {
 		if opts&flag != 0 {
 			if pos >= len(raw) {
-				return nil, fmt.Errorf("truncated option 0x%02X", flag)
+				return 0, nil, 0, false, 0, 0, fmt.Errorf("truncated option 0x%02X", flag)
 			}
 			fLen := int(raw[pos])
 			pos += 1 + fLen
 			if pos > len(raw) {
-				return nil, fmt.Errorf("truncated option 0x%02X bytes", flag)
+				return 0, nil, 0, false, 0, 0, fmt.Errorf("truncated option 0x%02X bytes", flag)
 			}
+		}
+	}
+	return pos, mobileIDBytes, mobileIDType, hasType, idOffset, idLen, nil
+}
+
+// DecodeCalAmp parses CalAmp LMDirect UDP/TCP packets (options header + 4B message header + Event/ID/Mini Event report).
+func DecodeCalAmp(raw []byte) (*Frame, error) {
+	pos, mobileIDBytes, mobileIDType, hasType, _, _, err := parseCalAmpOptions(raw)
+	if err != nil {
+		return nil, err
+	}
+
+	var deviceID string
+	var imei string
+	if len(mobileIDBytes) > 0 {
+		switch {
+		case hasType && mobileIDType == 4:
+			deviceID = strings.TrimSpace(string(mobileIDBytes))
+		case len(mobileIDBytes) == 15 && allDigits(string(mobileIDBytes)):
+			deviceID = string(mobileIDBytes)
+		case len(mobileIDBytes) == 8:
+			if dec, err := DecodeIMEIBCD(mobileIDBytes); err == nil {
+				deviceID = dec
+				imei = dec
+			} else {
+				deviceID = strings.ToUpper(hex.EncodeToString(mobileIDBytes))
+			}
+		default:
+			deviceID = strings.ToUpper(hex.EncodeToString(mobileIDBytes))
+		}
+		if imei == "" && len(deviceID) == 15 && allDigits(deviceID) {
+			imei = deviceID
 		}
 	}
 
@@ -94,21 +133,19 @@ func DecodeCalAmp(raw []byte) (*Frame, error) {
 	fr := &Frame{
 		Protocol:     ProtoCalAmp,
 		DeviceID:     deviceID,
+		IMEI:         imei,
 		SerialNumber: seq,
 		ReportType:   fmt.Sprintf("LMDirect_Type%d", msgType),
 		CRCOK:        true,
 		AckHex:       ackHex,
 	}
-	if len(deviceID) == 15 {
-		fr.IMEI = deviceID
-	}
 
-	if msgType == 1 { // ID Report
+	switch msgType {
+	case 1: // ID Report
 		fr.IsHandshakeOnly = true
 		return fr, nil
-	}
 
-	if msgType == 2 { // Event Report
+	case 2: // Event Report
 		if pos+26 > len(raw) {
 			return nil, fmt.Errorf("calamp event report too short (%d payload bytes)", len(raw)-pos)
 		}
@@ -122,15 +159,31 @@ func DecodeCalAmp(raw []byte) (*Frame, error) {
 
 		var sats uint8
 		var fixStatus uint8
+		var hdopX10 int64
 		var eventCode uint8
+		var ios []IOElement
+		var events []string
+
 		if pos+27 <= len(raw) {
 			sats = raw[pos+26]
 		}
 		if pos+28 <= len(raw) {
 			fixStatus = raw[pos+27]
 		}
-		if pos+33 <= len(raw) {
-			eventCode = raw[pos+32]
+		if pos+34 <= len(raw) {
+			hdopX10 = int64(raw[pos+33])
+		}
+		if pos+35 <= len(raw) {
+			ign := uint64(raw[pos+34] & 0x01)
+			ios = append(ios, IOElement{ID: 239, Size: 1, UintVal: ign, IntVal: int64(ign)})
+			if ign == 1 {
+				events = append(events, "ignition_on")
+			} else {
+				events = append(events, "ignition_off")
+			}
+		}
+		if pos+38 <= len(raw) {
+			eventCode = raw[pos+37]
 		}
 
 		// Speed conversion: cm/s -> km/h * 10 = (cm_s * 36) / 100
@@ -140,6 +193,8 @@ func DecodeCalAmp(raw []byte) (*Frame, error) {
 			TimestampMs: ts.UnixMilli(),
 			RecordedAt:  ts.Format(time.RFC3339),
 			AlarmCode:   eventCode,
+			IO:          ios,
+			Events:      events,
 			GNSS: GNSSElement{
 				LatE7:       latE7,
 				LonE7:       lonE7,
@@ -147,10 +202,48 @@ func DecodeCalAmp(raw []byte) (*Frame, error) {
 				HeadingDeg:  heading,
 				SpeedKmhX10: speedKmhX10,
 				Satellites:  sats,
-				FixValid:    (fixStatus&0x01 == 0) && (latE7 != 0 || lonE7 != 0),
+				HDOPX10:     hdopX10,
+				FixValid:    (fixStatus&0x08 == 0) && (latE7 != 0 || lonE7 != 0),
 			},
 		}
 		fr.Records = []Record{rec}
+
+	case 10: // Mini Event Report (compressed 19+ bytes)
+		if pos+19 > len(raw) {
+			return nil, fmt.Errorf("calamp mini event report too short (%d payload bytes)", len(raw)-pos)
+		}
+		updateTime := binary.BigEndian.Uint32(raw[pos : pos+4])
+		latE7 := int64(int32(binary.BigEndian.Uint32(raw[pos+4 : pos+8])))
+		lonE7 := int64(int32(binary.BigEndian.Uint32(raw[pos+8 : pos+12])))
+		heading := binary.BigEndian.Uint16(raw[pos+12 : pos+14])
+		speedKmh := int64(raw[pos+14])
+		fixSats := raw[pos+15]
+		sats := fixSats & 0x0F
+		fixInvalid := (fixSats & 0x80) != 0
+		inputs := raw[pos+17]
+		eventCode := raw[pos+18]
+
+		ign := uint64(inputs & 0x01)
+		events := []string{"ignition_off"}
+		if ign == 1 {
+			events[0] = "ignition_on"
+		}
+		ts := time.Unix(int64(updateTime), 0).UTC()
+		fr.Records = []Record{{
+			TimestampMs: ts.UnixMilli(),
+			RecordedAt:  ts.Format(time.RFC3339),
+			AlarmCode:   eventCode,
+			IO:          []IOElement{{ID: 239, Size: 1, UintVal: ign, IntVal: int64(ign)}},
+			Events:      events,
+			GNSS: GNSSElement{
+				LatE7:       latE7,
+				LonE7:       lonE7,
+				HeadingDeg:  heading,
+				SpeedKmhX10: speedKmh * 10,
+				Satellites:  sats,
+				FixValid:    !fixInvalid && (latE7 != 0 || lonE7 != 0),
+			},
+		}}
 	}
 
 	return fr, nil

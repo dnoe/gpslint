@@ -29,6 +29,8 @@ type Frame struct {
 	GT06Proto       uint8         `json:"gt06_proto,omitempty"`
 	ReportType      string        `json:"report_type,omitempty"`
 	SerialNumber    uint16        `json:"serial_number,omitempty"`
+	UDPPacketID     uint16        `json:"udp_packet_id,omitempty"`
+	UDPAVLPktID     uint8         `json:"udp_avl_packet_id,omitempty"`
 	CRCOK           bool          `json:"crc_ok"`
 	ExpectedCRC     uint32        `json:"expected_crc,omitempty"`
 	ActualCRC       uint32        `json:"actual_crc,omitempty"`

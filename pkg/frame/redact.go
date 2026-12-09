@@ -18,14 +18,40 @@ func uint32FromInt32(v int32) uint32 {
 	return uint32(v)
 }
 
-// Redact scrubs IMEI and GNSS coordinates from a valid packet while recomputing
-// valid CRC-16/IBM or CRC-ITU checksums so Check(redacted) stays OK == true.
+func scrubTeltonikaRecords(records []Record) {
+	for i := range records {
+		records[i].GNSS.LatE7 = int64(syntheticLatE7)
+		records[i].GNSS.LonE7 = int64(syntheticLonE7)
+		for j := range records[i].IO {
+			el := &records[i].IO[j]
+			switch el.ID {
+			case 11, 14, 78, 207, 238: // ICCID1/2, iButton, RFID, User ID
+				el.UintVal = 0
+				el.IntVal = 0
+			case 256, 385, 387: // VIN, BLE Beacon MACs, ISO6709 Coordinates
+				if el.BytesHex != "" {
+					el.BytesHex = strings.Repeat("0", len(el.BytesHex))
+				}
+			}
+		}
+	}
+}
+
+func encodeMaybeHex(wire []byte, asHex bool) []byte {
+	if asHex {
+		return []byte(strings.ToUpper(hex.EncodeToString(wire)))
+	}
+	return wire
+}
+
+// Redact scrubs IMEI, identifiers, command text, and GNSS coordinates from a valid packet
+// while recomputing valid CRC-16/IBM or CRC-ITU checksums so Check(redacted) stays OK == true.
 func Redact(raw []byte, hint Protocol) ([]byte, error) {
 	wire, isHex := NormalizeInput(raw)
 	if len(wire) == 0 {
 		return nil, fmt.Errorf("empty packet input")
 	}
-	fr, err := DecodeInput(wire, hint)
+	fr, err := decodeWire(wire, hint)
 	if err != nil {
 		return nil, err
 	}
@@ -39,51 +65,38 @@ func Redact(raw []byte, hint Protocol) ([]byte, error) {
 			s = strings.ReplaceAll(s, fr.IMEI, SyntheticSafeIMEI)
 		}
 		fields := strings.Split(strings.TrimSuffix(strings.TrimSpace(s), "$"), ",")
-		for i := 7; i < len(fields)-1; i++ {
-			f := strings.TrimSpace(fields[i])
-			if len(f) == 14 && allDigits(f) && (strings.HasPrefix(f, "20") || strings.HasPrefix(f, "19")) {
+		for i := 7; i < len(fields)-2; i++ {
+			if _, _, _, ok := isQueclinkGNSSTupleAt(fields, i); ok {
 				fields[i-2] = "-122.000000"
 				fields[i-1] = "37.000000"
-				break
+				i += 4
 			}
 		}
-		return []byte(strings.Join(fields, ",") + "$"), nil
+		red := []byte(strings.Join(fields, ",") + "$")
+		return encodeMaybeHex(red, isHex), nil
 
 	case ProtoTeltonikaCodec8, ProtoTeltonikaCodec8E, ProtoTeltonikaCodec16, ProtoTeltonikaCodec12:
 		if fr.IsHandshakeOnly && len(out) >= 17 && out[0] == 0x00 && out[1] == 0x0F {
 			copy(out[2:17], []byte(SyntheticSafeIMEI))
-			if isHex {
-				return []byte(strings.ToUpper(hex.EncodeToString(out))), nil
-			}
-			return out, nil
+			return encodeMaybeHex(out, isHex), nil
 		}
-		if fr.Protocol == ProtoTeltonikaCodec8E {
-			for i := range fr.Records {
-				fr.Records[i].GNSS.LatE7 = int64(syntheticLatE7)
-				fr.Records[i].GNSS.LonE7 = int64(syntheticLonE7)
-			}
-			rebuilt, err := EncodeTeltonikaCodec8E(fr.Records)
+		if fr.CodecID == 0x0C && fr.Command != nil {
+			rebuilt := BuildTeltonikaCodec12Frame(fr.Command.TypeByte, "REDACTED")
+			return encodeMaybeHex(rebuilt, isHex), nil
+		}
+		scrubTeltonikaRecords(fr.Records)
+		if isTeltonikaUDPLike(out) {
+			rebuilt, err := EncodeTeltonikaUDP(fr.UDPPacketID, fr.UDPAVLPktID, SyntheticSafeIMEI, fr.CodecID, fr.Records)
 			if err != nil {
 				return nil, err
 			}
-			if isHex {
-				return []byte(strings.ToUpper(hex.EncodeToString(rebuilt))), nil
-			}
-			return rebuilt, nil
+			return encodeMaybeHex(rebuilt, isHex), nil
 		}
-		// Generic mask for Codec 8 / 16 first record GPS bytes + recompute CRC-16/IBM.
-		dataLen := int(binary.BigEndian.Uint32(out[4:8]))
-		if len(fr.Records) > 0 && 8+dataLen <= len(out) {
-			// Overwrite lon (8+11..8+15) and lat (8+15..8+19) on first record.
-			binary.BigEndian.PutUint32(out[19:23], uint32FromInt32(syntheticLonE7))
-			binary.BigEndian.PutUint32(out[23:27], uint32FromInt32(syntheticLatE7))
-			crc := CRC16IBM(out[8 : 8+dataLen])
-			binary.BigEndian.PutUint32(out[8+dataLen:8+dataLen+4], uint32(crc))
+		body, err := encodeTeltonikaAVLBody(fr.CodecID, fr.Records)
+		if err != nil {
+			return nil, err
 		}
-		if isHex {
-			return []byte(strings.ToUpper(hex.EncodeToString(out))), nil
-		}
-		return out, nil
+		return encodeMaybeHex(wrapTeltonikaTCP(body), isHex), nil
 
 	case ProtoGT06:
 		lenFieldBytes := 1
@@ -101,8 +114,6 @@ func Redact(raw []byte, hint Protocol) ([]byte, error) {
 			bcd, _ := EncodeIMEIBCD(SyntheticSafeIMEI)
 			copy(out[contentStart:contentStart+8], bcd)
 		case 0x12, 0x22, 0x16, 0x26:
-			// 37.0000000 * 1_800_000 / 10_000_000 = 66600000 / 10 = 6660000 (0x03F83C00)
-			// 122.0000000 * 1800000 / 10000000 = 219600000
 			binary.BigEndian.PutUint32(out[contentStart+7:contentStart+11], 66600000)
 			binary.BigEndian.PutUint32(out[contentStart+11:contentStart+15], 219600000)
 			// Set North (bit 10) + West (bit 11) + GPS positioned (bit 12).
@@ -112,37 +123,42 @@ func Redact(raw []byte, hint Protocol) ([]byte, error) {
 		}
 		crc := CRCITU(out[2:crcEnd])
 		binary.BigEndian.PutUint16(out[crcEnd:crcEnd+2], crc)
-		if isHex {
-			return []byte(strings.ToUpper(hex.EncodeToString(out))), nil
-		}
-		return out, nil
+		return encodeMaybeHex(out, isHex), nil
 
 	case ProtoCalAmp:
-		if (out[0] & 0x01) != 0 {
-			idLen := int(out[1])
-			bcd, _ := EncodeIMEIBCD(SyntheticSafeIMEI)
-			if idLen == 8 && len(out) >= 2+8 {
-				copy(out[2:10], bcd)
-			}
+		pos, mobileIDBytes, mobileIDType, hasType, idOffset, idLen, err := parseCalAmpOptions(out)
+		if err != nil {
+			return nil, err
 		}
-		if fr.ReportType == "LMDirect_Type2" {
-			// Skip options to message header
-			pos := 1
-			for _, flag := range []byte{0x01, 0x02, 0x04, 0x08, 0x10, 0x20} {
-				if out[0]&flag != 0 && pos < len(out) {
-					pos += 1 + int(out[pos])
+		if idLen > 0 && idOffset+idLen <= len(out) {
+			switch {
+			case idLen == 8:
+				bcd, _ := EncodeIMEIBCD(SyntheticSafeIMEI)
+				copy(out[idOffset:idOffset+8], bcd)
+			case idLen == 15 && ((hasType && mobileIDType == 4) || allDigits(string(mobileIDBytes))):
+				copy(out[idOffset:idOffset+15], []byte(SyntheticSafeIMEI))
+			case hasType && mobileIDType == 4:
+				for k := idOffset; k < idOffset+idLen; k++ {
+					out[k] = '0'
 				}
-			}
-			pos += 4
-			if pos+16 <= len(out) {
-				binary.BigEndian.PutUint32(out[pos+8:pos+12], uint32FromInt32(syntheticLatE7))
-				binary.BigEndian.PutUint32(out[pos+12:pos+16], uint32FromInt32(syntheticLonE7))
+			default:
+				clear(out[idOffset : idOffset+idLen])
 			}
 		}
-		if isHex {
-			return []byte(strings.ToUpper(hex.EncodeToString(out))), nil
+		hdrPos := pos + 4
+		switch fr.ReportType {
+		case "LMDirect_Type2":
+			if hdrPos+16 <= len(out) {
+				binary.BigEndian.PutUint32(out[hdrPos+8:hdrPos+12], uint32FromInt32(syntheticLatE7))
+				binary.BigEndian.PutUint32(out[hdrPos+12:hdrPos+16], uint32FromInt32(syntheticLonE7))
+			}
+		case "LMDirect_Type10":
+			if hdrPos+12 <= len(out) {
+				binary.BigEndian.PutUint32(out[hdrPos+4:hdrPos+8], uint32FromInt32(syntheticLatE7))
+				binary.BigEndian.PutUint32(out[hdrPos+8:hdrPos+12], uint32FromInt32(syntheticLonE7))
+			}
 		}
-		return out, nil
+		return encodeMaybeHex(out, isHex), nil
 
 	default:
 		return nil, fmt.Errorf("cannot redact unsupported protocol %s", fr.Protocol)

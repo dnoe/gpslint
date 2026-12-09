@@ -7,10 +7,16 @@ func TestDictionaryCountAndLookups(t *testing.T) {
 	if len(all) < 400 {
 		t.Fatalf("expected >= 400 Teltonika AVL IO entries, got %d", len(all))
 	}
-	for _, want := range []uint16{16, 21, 25, 66, 67, 72, 113, 239, 240, 256, 385} {
+	for _, want := range []uint16{16, 21, 25, 30, 66, 67, 72, 113, 155, 175, 239, 240, 256, 270, 385, 389} {
 		if _, ok := LookupTeltonikaIO(want); !ok {
 			t.Fatalf("missing key Teltonika IO ID %d", want)
 		}
+	}
+	if e, ok := LookupTeltonikaIO(30); !ok || e.Name != "Number of DTC" || e.Bytes != "1" {
+		t.Fatalf("unexpected IO:30 definition: %+v", e)
+	}
+	if e, ok := LookupTeltonikaIO(155); !ok || e.Category != "Geofence" {
+		t.Fatalf("unexpected IO:155 definition: %+v", e)
 	}
 	if matches := Explain("IO:239"); len(matches) != 1 || matches[0].Name != "Ignition" {
 		t.Fatalf("unexpected Explain(IO:239): %+v", matches)

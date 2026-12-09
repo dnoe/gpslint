@@ -127,8 +127,8 @@ func DecodeIMEIBCD(b []byte) (string, error) {
 		digits[2*i] = '0' + hi
 		digits[2*i+1] = '0' + lo
 	}
-	if digits[0] == '0' {
-		return string(digits[1:16]), nil
+	if digits[0] != '0' {
+		return "", fmt.Errorf("BCD IMEI missing leading zero pad nibble: got 0x%X", b[0]>>4)
 	}
-	return string(digits[:15]), nil
+	return string(digits[1:16]), nil
 }

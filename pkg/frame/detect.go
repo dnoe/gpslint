@@ -59,6 +59,25 @@ func looksLikeHexString(b []byte) bool {
 	return hexDigits >= 4
 }
 
+func isTeltonikaUDPLike(wire []byte) bool {
+	if len(wire) < 26 {
+		return false
+	}
+	pktLen := int(binary.BigEndian.Uint16(wire[0:2]))
+	if pktLen < 24 || 2+pktLen != len(wire) {
+		return false
+	}
+	if wire[4] != 0x01 || wire[6] != 0x00 || wire[7] != 0x0F {
+		return false
+	}
+	for i := 8; i < 23; i++ {
+		if wire[i] < '0' || wire[i] > '9' {
+			return false
+		}
+	}
+	return teltonikaProtoName(wire[23]) != ProtoUnknown
+}
+
 // DetectProtocol identifies the tracker protocol from raw wire bytes.
 func DetectProtocol(wire []byte) Protocol {
 	trimmed := bytes.TrimSpace(wire)
@@ -76,15 +95,16 @@ func DetectProtocol(wire []byte) Protocol {
 	if len(wire) == 17 && wire[0] == 0x00 && wire[1] == 0x0F {
 		return ProtoTeltonikaCodec8E
 	}
+	if isTeltonikaUDPLike(wire) {
+		return teltonikaProtoName(wire[23])
+	}
 	if len(wire) >= 7 && (wire[0]&0x80) != 0 {
 		return ProtoCalAmp
 	}
 	return ProtoUnknown
 }
 
-// DecodeInput decodes wire bytes, hex text, base64, or ASCII frames using an optional protocol hint.
-func DecodeInput(raw []byte, hint Protocol) (*Frame, error) {
-	wire, _ := NormalizeInput(raw)
+func decodeWire(wire []byte, hint Protocol) (*Frame, error) {
 	if len(wire) == 0 {
 		return nil, fmt.Errorf("empty packet input")
 	}
@@ -115,10 +135,19 @@ func DecodeInput(raw []byte, hint Protocol) (*Frame, error) {
 				IsHandshakeOnly: true,
 			}, nil
 		}
+		if isTeltonikaUDPLike(wire) {
+			return DecodeTeltonikaUDP(wire)
+		}
 		return DecodeTeltonika(wire)
 	default:
 		return nil, fmt.Errorf("could not auto-detect tracker protocol")
 	}
+}
+
+// DecodeInput decodes wire bytes, hex text, base64, or ASCII frames using an optional protocol hint.
+func DecodeInput(raw []byte, hint Protocol) (*Frame, error) {
+	wire, _ := NormalizeInput(raw)
+	return decodeWire(wire, hint)
 }
 
 // Check validates framing, checksums, record counts, and IMEIs without returning an error for invalid checksums.
@@ -127,7 +156,7 @@ func Check(raw []byte, hint Protocol) (*CheckReport, error) {
 	if len(wire) == 0 {
 		return nil, fmt.Errorf("empty packet input")
 	}
-	fr, err := DecodeInput(wire, hint)
+	fr, err := decodeWire(wire, hint)
 	if err != nil {
 		return &CheckReport{
 			OK:       false,
@@ -203,6 +232,3 @@ func Check(raw []byte, hint Protocol) (*CheckReport, error) {
 
 	return rep, nil
 }
-
-// Ensure binary import is used by handshake length helpers if needed.
-var _ = binary.BigEndian

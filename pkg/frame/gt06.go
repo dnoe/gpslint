@@ -24,6 +24,50 @@ func BuildGT06ACK(proto byte, serial uint16) []byte {
 	return out
 }
 
+func gt06BatteryPctFromLevel(level uint8) uint64 {
+	switch level {
+	case 0:
+		return 0
+	case 1:
+		return 10
+	case 2:
+		return 20
+	case 3:
+		return 40
+	case 4:
+		return 65
+	case 5:
+		return 85
+	default:
+		return 100
+	}
+}
+
+func gt06AlarmEvent(alarmCode uint8) string {
+	switch alarmCode {
+	case 0x01:
+		return "sos"
+	case 0x02:
+		return "power_cut"
+	case 0x03:
+		return "vibration"
+	case 0x04:
+		return "geofence_in"
+	case 0x05:
+		return "geofence_out"
+	case 0x06:
+		return "overspeed"
+	case 0x09:
+		return "towing"
+	case 0x0E:
+		return "low_battery"
+	case 0x13:
+		return "tamper"
+	default:
+		return ""
+	}
+}
+
 // DecodeGT06 parses Concox / Jimi GT06 frames (0x78 0x78 short or 0x79 0x79 extended).
 func DecodeGT06(raw []byte) (*Frame, error) {
 	if len(raw) < 10 {
@@ -70,6 +114,12 @@ func DecodeGT06(raw []byte) (*Frame, error) {
 		AckHex:       strings.ToUpper(hex.EncodeToString(BuildGT06ACK(proto, serial))),
 	}
 
+	// 10-byte GT06 server ACK packet (pktLen == 5, zero content bytes).
+	if len(content) == 0 && pktLen == 5 {
+		fr.ReportType = fmt.Sprintf("ACK_0x%02X", proto)
+		return fr, nil
+	}
+
 	switch proto {
 	case 0x01: // Login with 8-byte BCD IMEI
 		if len(content) < 8 {
@@ -84,6 +134,9 @@ func DecodeGT06(raw []byte) (*Frame, error) {
 		return fr, nil
 
 	case 0x13: // Heartbeat / Status
+		if len(content) < 3 {
+			return nil, fmt.Errorf("GT06 heartbeat payload too short (%d bytes)", len(content))
+		}
 		fr.IsHeartbeat = true
 		return fr, nil
 
@@ -97,7 +150,13 @@ func DecodeGT06(raw []byte) (*Frame, error) {
 		hr := int(content[3])
 		min := int(content[4])
 		sec := int(content[5])
+		if mon < 1 || mon > 12 || day < 1 || day > 31 || hr > 23 || min > 59 || sec > 59 {
+			return nil, fmt.Errorf("invalid GT06 timestamp %04d-%02d-%02d %02d:%02d:%02d", yr, mon, day, hr, min, sec)
+		}
 		ts := time.Date(yr, mon, day, hr, min, sec, 0, time.UTC)
+		if ts.Month() != mon || ts.Day() != day {
+			return nil, fmt.Errorf("invalid GT06 calendar date %04d-%02d-%02d", yr, mon, day)
+		}
 
 		sats := content[6] & 0x0F
 		latRaw := int64(binary.BigEndian.Uint32(content[7:11]))
@@ -133,25 +192,69 @@ func DecodeGT06(raw []byte) (*Frame, error) {
 			},
 		}
 
-		if (proto == 0x16 || proto == 0x26) && len(content) >= 27 {
-			termInfo := content[len(content)-5]
-			voltLevel := content[len(content)-4]
-			gsmSig := content[len(content)-3]
-			alarmCode := (termInfo >> 3) & 0x07
-			rec.AlarmCode = alarmCode
-			rec.IO = []IOElement{
-				{ID: 67, Size: 2, UintVal: uint64(voltLevel) * 650, IntVal: int64(voltLevel) * 650},
-				{ID: 21, Size: 1, UintVal: uint64(gsmSig), IntVal: int64(gsmSig)},
+		// Extended 0x22 location appends 8B LBS, 1B ACC (offset 26), 1B upload mode, 1B realtime, 4B mileage (offset 29..33).
+		if proto == 0x22 && len(content) >= 27 {
+			acc := uint64(content[26] & 0x01)
+			rec.IO = append(rec.IO, IOElement{ID: 239, Size: 1, UintVal: acc, IntVal: int64(acc)})
+			if acc == 1 {
+				rec.Events = append(rec.Events, "ignition_on")
+			} else {
+				rec.Events = append(rec.Events, "ignition_off")
 			}
-			switch alarmCode {
-			case 0x04:
-				rec.Events = append(rec.Events, "sos")
-			case 0x02:
-				rec.Events = append(rec.Events, "power_cut")
-			case 0x01:
-				rec.Events = append(rec.Events, "vibration")
+			if len(content) >= 33 {
+				mileageM := binary.BigEndian.Uint32(content[29:33])
+				rec.IO = append(rec.IO, IOElement{ID: 16, Size: 4, UintVal: uint64(mileageM), IntVal: int64(mileageM)})
 			}
 		}
+
+		// 0x16 / 0x26 alarm frames carry LBS block (1B lbsLen + lbsData) + 5B terminal status block.
+		if (proto == 0x16 || proto == 0x26) && len(content) >= 23 {
+			statusStart := -1
+			lbsLen := int(content[18])
+			switch {
+			case lbsLen >= 9 && 18+lbsLen+5 <= len(content):
+				statusStart = 18 + lbsLen
+			case lbsLen >= 8 && 18+1+lbsLen+5 <= len(content):
+				statusStart = 18 + 1 + lbsLen
+			default:
+				statusStart = len(content) - 5
+			}
+			if statusStart >= 0 && statusStart+5 <= len(content) {
+				termInfo := content[statusStart]
+				voltLevel := content[statusStart+1]
+				gsmSig := content[statusStart+2]
+				alarmByte := content[statusStart+3]
+
+				acc := uint64((termInfo >> 1) & 0x01)
+				batPct := gt06BatteryPctFromLevel(voltLevel)
+				rec.IO = append(rec.IO,
+					IOElement{ID: 239, Size: 1, UintVal: acc, IntVal: int64(acc)},
+					IOElement{ID: 113, Size: 1, UintVal: batPct, IntVal: int64(batPct)},
+					IOElement{ID: 21, Size: 1, UintVal: uint64(gsmSig), IntVal: int64(gsmSig)},
+				)
+
+				if alarmByte != 0 {
+					rec.AlarmCode = alarmByte
+					if ev := gt06AlarmEvent(alarmByte); ev != "" {
+						rec.Events = append(rec.Events, ev)
+					}
+				} else {
+					termAlarm := (termInfo >> 3) & 0x07
+					rec.AlarmCode = termAlarm
+					switch termAlarm {
+					case 0x04:
+						rec.Events = append(rec.Events, "sos")
+					case 0x03:
+						rec.Events = append(rec.Events, "low_battery")
+					case 0x02:
+						rec.Events = append(rec.Events, "power_cut")
+					case 0x01:
+						rec.Events = append(rec.Events, "vibration")
+					}
+				}
+			}
+		}
+
 		fr.Records = []Record{rec}
 		return fr, nil
 

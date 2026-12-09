@@ -483,5 +483,45 @@
     "category": "negative",
     "input": "00000000000000398E01000001A25C71EDA00100000000389FD980001201120E004000EF0004000200EF0100F0010001004236100001001008831D20000000000100002A83",
     "expect_ok": false
+  },
+  {
+    "name": "teltonika_udp_c8e_mv",
+    "category": "teltonika",
+    "input": "004100420109000F3335303030303030303030303030368E01000001A25C71EDA001B73B75C0164E24CF0012005A0C003700EF0001000100EF01000000000000000001",
+    "proto": "auto",
+    "expect_ok": true,
+    "expect_crc_ok": true,
+    "expect_ack_hex": "00050042010901",
+    "expect_records": 1,
+    "expect_lat_e7": 374219983,
+    "expect_public": false
+  },
+  {
+    "name": "queclink_gthbd",
+    "category": "queclink",
+    "input": "+ACK:GTHBD,060100,350000000000006,,20261209201502,001F$",
+    "expect_ok": true,
+    "expect_crc_ok": true,
+    "expect_ack_ascii": "+SACK:GTHBD,060100,001F$",
+    "expect_records": 0
+  },
+  {
+    "name": "queclink_gtfri_multifix",
+    "category": "queclink",
+    "input": "+RESP:GTFRI,060100,350000000000006,,0,0,1,2,0.9,55.0,90,18.0,-122.084000,37.421998,20261209201500,0310,0410,1A2B,003C,00,1.1,60.0,95,20.0,-122.085000,37.423000,20261209201510,0310,0410,1A2B,003C,00,14281.5,,98,210100,20261209201512,00A2$",
+    "expect_ok": true,
+    "expect_crc_ok": true,
+    "expect_ack_ascii": "+SACK:00A2$",
+    "expect_records": 2,
+    "expect_lat_e7": 374219980
+  },
+  {
+    "name": "calamp_leading_zero_imei",
+    "category": "calamp",
+    "input": "830800139500012345670102010200646B19B6C46B19B6C4164E24CFB73B75C000000708000007080112000000000901000019",
+    "expect_ok": true,
+    "expect_crc_ok": true,
+    "expect_records": 1,
+    "expect_lat_e7": 374219983
   }
 ]
