@@ -1,0 +1,24 @@
+package dict
+
+import "testing"
+
+func TestDictionaryCountAndLookups(t *testing.T) {
+	all := AllTeltonikaIO()
+	if len(all) < 400 {
+		t.Fatalf("expected >= 400 Teltonika AVL IO entries, got %d", len(all))
+	}
+	for _, want := range []uint16{16, 21, 25, 66, 67, 72, 113, 239, 240, 256, 385} {
+		if _, ok := LookupTeltonikaIO(want); !ok {
+			t.Fatalf("missing key Teltonika IO ID %d", want)
+		}
+	}
+	if matches := Explain("IO:239"); len(matches) != 1 || matches[0].Name != "Ignition" {
+		t.Fatalf("unexpected Explain(IO:239): %+v", matches)
+	}
+	if matches := Explain("GTFRI"); len(matches) == 0 || matches[0].Code != "GTFRI" {
+		t.Fatalf("unexpected Explain(GTFRI): %+v", matches)
+	}
+	if matches := Explain("350000000000006"); len(matches) != 1 || matches[0].Category != "IMEI" {
+		t.Fatalf("unexpected Explain(IMEI): %+v", matches)
+	}
+}

@@ -1,0 +1,6 @@
+coverage.out
+/gpslint
+/gpsconform
+*.test
+dist/
+.DS_Store

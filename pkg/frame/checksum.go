@@ -1,0 +1,134 @@
+package frame
+
+import (
+	"encoding/hex"
+	"fmt"
+	"strings"
+)
+
+// CRC16IBM computes the Teltonika reflected CRC-16/IBM checksum
+// (polynomial 0xA001, initial value 0x0000, xorout 0x0000).
+func CRC16IBM(data []byte) uint16 {
+	var crc uint16
+	for _, b := range data {
+		crc ^= uint16(b)
+		for i := 0; i < 8; i++ {
+			if crc&1 != 0 {
+				crc = (crc >> 1) ^ 0xA001
+			} else {
+				crc >>= 1
+			}
+		}
+	}
+	return crc
+}
+
+// CRCITU computes the Concox GT06 reflected CRC-ITU / X.25 checksum
+// (polynomial 0x8408, initial value 0xFFFF, xorout 0xFFFF).
+func CRCITU(data []byte) uint16 {
+	crc := uint16(0xFFFF)
+	for _, b := range data {
+		crc ^= uint16(b)
+		for i := 0; i < 8; i++ {
+			if crc&1 != 0 {
+				crc = (crc >> 1) ^ 0x8408
+			} else {
+				crc >>= 1
+			}
+		}
+	}
+	return crc ^ 0xFFFF
+}
+
+// ComputeIMEICheckDigit computes the Luhn Modulo-10 check digit for a 14-digit TAC+SNR prefix.
+func ComputeIMEICheckDigit(prefix14 string) (byte, error) {
+	s := strings.TrimSpace(prefix14)
+	if len(s) != 14 {
+		return 0, fmt.Errorf("IMEI prefix must be 14 digits, got %d", len(s))
+	}
+	sum := 0
+	for i := 0; i < 14; i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return 0, fmt.Errorf("invalid IMEI digit at position %d", i)
+		}
+		d := int(s[i] - '0')
+		if i%2 == 1 {
+			d *= 2
+			if d > 9 {
+				d -= 9
+			}
+		}
+		sum += d
+	}
+	cd := (10 - (sum % 10)) % 10
+	return byte('0' + cd), nil
+}
+
+// ValidateIMEI validates a 15-digit IMEI using Luhn Modulo-10 and returns structural metadata.
+func ValidateIMEI(imei string) (IMEIInfo, error) {
+	clean := strings.NewReplacer("-", "", " ", "").Replace(strings.TrimSpace(imei))
+	if len(clean) != 15 {
+		return IMEIInfo{}, fmt.Errorf("IMEI must be 15 digits, got %d", len(clean))
+	}
+	for i := 0; i < 15; i++ {
+		if clean[i] < '0' || clean[i] > '9' {
+			return IMEIInfo{}, fmt.Errorf("IMEI contains non-digit character %q", clean[i])
+		}
+	}
+	exp, err := ComputeIMEICheckDigit(clean[:14])
+	if err != nil {
+		return IMEIInfo{}, err
+	}
+	bcd, err := EncodeIMEIBCD(clean)
+	if err != nil {
+		return IMEIInfo{}, err
+	}
+	return IMEIInfo{
+		IMEI:          clean,
+		TAC:           clean[:8],
+		SNR:           clean[8:14],
+		CheckDigit:    clean[14:15],
+		ExpectedDigit: string(exp),
+		Valid:         clean[14] == exp,
+		BCDEncodedHex: strings.ToUpper(hex.EncodeToString(bcd)),
+	}, nil
+}
+
+// EncodeIMEIBCD encodes a 15-digit IMEI into Concox GT06 8-byte left-zero-padded BCD.
+func EncodeIMEIBCD(imei string) ([]byte, error) {
+	if len(imei) != 15 {
+		return nil, fmt.Errorf("IMEI must be 15 digits")
+	}
+	padded := "0" + imei
+	out := make([]byte, 8)
+	for i := 0; i < 8; i++ {
+		hi := padded[2*i] - '0'
+		lo := padded[2*i+1] - '0'
+		if hi > 9 || lo > 9 {
+			return nil, fmt.Errorf("invalid digit in IMEI")
+		}
+		out[i] = (hi << 4) | lo
+	}
+	return out, nil
+}
+
+// DecodeIMEIBCD decodes an 8-byte GT06 BCD IMEI (stripping the leading zero nibble).
+func DecodeIMEIBCD(b []byte) (string, error) {
+	if len(b) != 8 {
+		return "", fmt.Errorf("BCD IMEI must be 8 bytes, got %d", len(b))
+	}
+	var digits [16]byte
+	for i := 0; i < 8; i++ {
+		hi := (b[i] >> 4) & 0x0F
+		lo := b[i] & 0x0F
+		if hi > 9 || lo > 9 {
+			return "", fmt.Errorf("non-BCD nibble at byte %d: 0x%02X", i, b[i])
+		}
+		digits[2*i] = '0' + hi
+		digits[2*i+1] = '0' + lo
+	}
+	if digits[0] == '0' {
+		return string(digits[1:16]), nil
+	}
+	return string(digits[:15]), nil
+}

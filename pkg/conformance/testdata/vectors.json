@@ -1,0 +1,487 @@
+[
+  {
+    "name": "teltonika_c8e_mv",
+    "category": "teltonika",
+    "input": "00000000000000398E01000001A25C71EDA001B73B75C0164E24CF001201120E004000EF0004000200EF0100F0010001004236100001001008831D20000000000100002790",
+    "proto": "auto",
+    "expect_ok": true,
+    "expect_crc_ok": true,
+    "expect_ack_hex": "00000001",
+    "expect_records": 1,
+    "expect_lat_e7": 374219983,
+    "expect_public": true
+  },
+  {
+    "name": "teltonika_c8e_sydney",
+    "category": "teltonika",
+    "input": "00000000000000398E01000001A25C71F188015A20B520EBD00738001201120E004000EF0004000200EF0100F0010001004236100001001008831D20000000000100002872",
+    "proto": "auto",
+    "expect_ok": true,
+    "expect_crc_ok": true,
+    "expect_ack_hex": "00000001",
+    "expect_records": 1,
+    "expect_lat_e7": -338688200,
+    "expect_public": false
+  },
+  {
+    "name": "teltonika_c8e_london",
+    "category": "teltonika",
+    "input": "00000000000000398E01000001A25C71F57001FFEC81741EB365E6001201120E004000EF0004000200EF0100F0010001004236100001001008831D2000000000010000A4F3",
+    "proto": "auto",
+    "expect_ok": true,
+    "expect_crc_ok": true,
+    "expect_ack_hex": "00000001",
+    "expect_records": 1,
+    "expect_lat_e7": 515073510,
+    "expect_public": false
+  },
+  {
+    "name": "teltonika_c8e_tokyo",
+    "category": "teltonika",
+    "input": "00000000000000398E01000001A25C71F95801533CF2461543C140001201120E004000EF0004000200EF0100F0010001004236100001001008831D20000000000100004166",
+    "proto": "auto",
+    "expect_ok": true,
+    "expect_crc_ok": true,
+    "expect_ack_hex": "00000001",
+    "expect_records": 1,
+    "expect_lat_e7": 356761920,
+    "expect_public": false
+  },
+  {
+    "name": "teltonika_c8_mv",
+    "category": "teltonika",
+    "input": "000000000000002D0801000001A25C71FD4001B73B75C0164E24CF001201120E0040EF0402EF01F00101423610011008831D20000100006FEF",
+    "proto": "auto",
+    "expect_ok": true,
+    "expect_crc_ok": true,
+    "expect_ack_hex": "00000001",
+    "expect_records": 1,
+    "expect_lat_e7": 374219983,
+    "expect_public": false
+  },
+  {
+    "name": "teltonika_c8_nyc",
+    "category": "teltonika",
+    "input": "000000000000002D0801000001A25C72012801D3E395AE184446C6001201120E0040EF0402EF01F00101423610011008831D2000010000ED7A",
+    "proto": "auto",
+    "expect_ok": true,
+    "expect_crc_ok": true,
+    "expect_ack_hex": "00000001",
+    "expect_records": 1,
+    "expect_lat_e7": 407127750,
+    "expect_public": false
+  },
+  {
+    "name": "teltonika_c16_mv",
+    "category": "teltonika",
+    "input": "00000000000000331001000001A25C72051001B73B75C0164E24CF001201120E004000EF01040200EF0100F001010042361001001008831D2000010000DA95",
+    "proto": "auto",
+    "expect_ok": true,
+    "expect_crc_ok": true,
+    "expect_ack_hex": "00000001",
+    "expect_records": 1,
+    "expect_lat_e7": 374219983,
+    "expect_public": false
+  },
+  {
+    "name": "teltonika_c8e_small_neg",
+    "category": "teltonika",
+    "input": "00000000000000398E01000001A25C7208F801FFFFFB2E00000000001201120E004000EF0004000200EF0100F0010001004236100001001008831D2000000000010000EA61",
+    "proto": "auto",
+    "expect_ok": true,
+    "expect_crc_ok": true,
+    "expect_ack_hex": "00000001",
+    "expect_records": 1,
+    "expect_lat_e7": 0,
+    "expect_public": false
+  },
+  {
+    "name": "teltonika_c8e_africa",
+    "category": "teltonika",
+    "input": "00000000000000398E01000001A25C720CE00101312D0000989680001201120E004000EF0004000200EF0100F0010001004236100001001008831D20000000000100009EB9",
+    "proto": "auto",
+    "expect_ok": true,
+    "expect_crc_ok": true,
+    "expect_ack_hex": "00000001",
+    "expect_records": 1,
+    "expect_lat_e7": 10000000,
+    "expect_public": false
+  },
+  {
+    "name": "teltonika_c8e_saopaulo",
+    "category": "teltonika",
+    "input": "00000000000000398E01000001A25C7210C801E434525EF1F679D0001201120E004000EF0004000200EF0100F0010001004236100001001008831D2000000000010000567F",
+    "proto": "auto",
+    "expect_ok": true,
+    "expect_crc_ok": true,
+    "expect_ack_hex": "00000001",
+    "expect_records": 1,
+    "expect_lat_e7": -235505200,
+    "expect_public": false
+  },
+  {
+    "name": "teltonika_c8e_coldchain",
+    "category": "teltonika",
+    "input": "00000000000000418E01000001A25C71EDA001CBC4C10418F617D4001201120E004000EF0006000200EF0100F0010003004236100019F8CB001A00D70001001008831D2000000000010000223E",
+    "proto": "teltonika_codec8e",
+    "expect_ok": true,
+    "expect_crc_ok": true,
+    "expect_ack_hex": "00000001",
+    "expect_records": 1,
+    "expect_lat_e7": 418781140,
+    "expect_public": true
+  },
+  {
+    "name": "teltonika_hs_0006",
+    "category": "teltonika",
+    "input": "000F333530303030303030303030303036",
+    "expect_ok": true,
+    "expect_crc_ok": true,
+    "expect_ack_hex": "01",
+    "expect_records": 0
+  },
+  {
+    "name": "teltonika_hs_3458",
+    "category": "teltonika",
+    "input": "000F333532303933303839313233343538",
+    "expect_ok": true,
+    "expect_crc_ok": true,
+    "expect_ack_hex": "01",
+    "expect_records": 0
+  },
+  {
+    "name": "queclink_gtfri",
+    "category": "queclink",
+    "input": "+RESP:GTFRI,060100,350000000000006,,0,0,1,1,0.9,64.5,274,18.0,-122.084000,37.421998,20261209201500,0310,0410,1A2B,003C,14281.0,,98,210100,20261209201502,0001$",
+    "expect_ok": true,
+    "expect_crc_ok": true,
+    "expect_ack_ascii": "+SACK:0001$",
+    "expect_records": 1,
+    "expect_lat_e7": 374219980,
+    "expect_public": true
+  },
+  {
+    "name": "queclink_gtign",
+    "category": "queclink",
+    "input": "+RESP:GTIGN,060100,350000000000006,,0,0,1,1,0.9,64.5,274,18.0,-122.084000,37.421998,20261209201501,0310,0410,1A2B,003C,14281.0,,98,210100,20261209201502,0002$",
+    "expect_ok": true,
+    "expect_crc_ok": true,
+    "expect_ack_ascii": "+SACK:0002$",
+    "expect_records": 1,
+    "expect_lat_e7": 374219980,
+    "expect_public": false
+  },
+  {
+    "name": "queclink_gtigf",
+    "category": "queclink",
+    "input": "+RESP:GTIGF,060100,350000000000006,,0,0,1,1,0.9,64.5,274,18.0,-122.084000,37.421998,20261209201502,0310,0410,1A2B,003C,14281.0,,98,210100,20261209201502,0003$",
+    "expect_ok": true,
+    "expect_crc_ok": true,
+    "expect_ack_ascii": "+SACK:0003$",
+    "expect_records": 1,
+    "expect_lat_e7": 374219980,
+    "expect_public": false
+  },
+  {
+    "name": "queclink_gttow",
+    "category": "queclink",
+    "input": "+RESP:GTTOW,060100,350000000000006,,0,0,1,1,0.9,64.5,274,18.0,-122.084000,37.421998,20261209201503,0310,0410,1A2B,003C,14281.0,,98,210100,20261209201502,0004$",
+    "expect_ok": true,
+    "expect_crc_ok": true,
+    "expect_ack_ascii": "+SACK:0004$",
+    "expect_records": 1,
+    "expect_lat_e7": 374219980,
+    "expect_public": false
+  },
+  {
+    "name": "queclink_gtspd",
+    "category": "queclink",
+    "input": "+RESP:GTSPD,060100,350000000000006,,0,0,1,1,0.9,64.5,274,18.0,-122.084000,37.421998,20261209201504,0310,0410,1A2B,003C,14281.0,,98,210100,20261209201502,0005$",
+    "expect_ok": true,
+    "expect_crc_ok": true,
+    "expect_ack_ascii": "+SACK:0005$",
+    "expect_records": 1,
+    "expect_lat_e7": 374219980,
+    "expect_public": false
+  },
+  {
+    "name": "queclink_gthbm",
+    "category": "queclink",
+    "input": "+RESP:GTHBM,060100,350000000000006,,0,0,1,1,0.9,64.5,274,18.0,-122.084000,37.421998,20261209201505,0310,0410,1A2B,003C,14281.0,,98,210100,20261209201502,0006$",
+    "expect_ok": true,
+    "expect_crc_ok": true,
+    "expect_ack_ascii": "+SACK:0006$",
+    "expect_records": 1,
+    "expect_lat_e7": 374219980,
+    "expect_public": false
+  },
+  {
+    "name": "queclink_gtstt",
+    "category": "queclink",
+    "input": "+RESP:GTSTT,060100,350000000000006,,0,0,1,1,0.9,64.5,274,18.0,-122.084000,37.421998,20261209201506,0310,0410,1A2B,003C,14281.0,,98,210100,20261209201502,0007$",
+    "expect_ok": true,
+    "expect_crc_ok": true,
+    "expect_ack_ascii": "+SACK:0007$",
+    "expect_records": 1,
+    "expect_lat_e7": 374219980,
+    "expect_public": false
+  },
+  {
+    "name": "queclink_gteri",
+    "category": "queclink",
+    "input": "+RESP:GTERI,060100,350000000000006,,0,0,1,1,0.9,64.5,274,18.0,-122.084000,37.421998,20261209201507,0310,0410,1A2B,003C,14281.0,,98,210100,20261209201502,0008$",
+    "expect_ok": true,
+    "expect_crc_ok": true,
+    "expect_ack_ascii": "+SACK:0008$",
+    "expect_records": 1,
+    "expect_lat_e7": 374219980,
+    "expect_public": false
+  },
+  {
+    "name": "queclink_gtbtc",
+    "category": "queclink",
+    "input": "+RESP:GTBTC,060100,350000000000006,,0,0,1,1,0.9,64.5,274,18.0,-122.084000,37.421998,20261209201508,0310,0410,1A2B,003C,14281.0,,98,210100,20261209201502,0009$",
+    "expect_ok": true,
+    "expect_crc_ok": true,
+    "expect_ack_ascii": "+SACK:0009$",
+    "expect_records": 1,
+    "expect_lat_e7": 374219980,
+    "expect_public": false
+  },
+  {
+    "name": "queclink_gtstc",
+    "category": "queclink",
+    "input": "+RESP:GTSTC,060100,350000000000006,,0,0,1,1,0.9,64.5,274,18.0,-122.084000,37.421998,20261209201509,0310,0410,1A2B,003C,14281.0,,98,210100,20261209201502,000A$",
+    "expect_ok": true,
+    "expect_crc_ok": true,
+    "expect_ack_ascii": "+SACK:000A$",
+    "expect_records": 1,
+    "expect_lat_e7": 374219980,
+    "expect_public": false
+  },
+  {
+    "name": "gt06_0x12_0",
+    "category": "gt06",
+    "input": "787817121A0C09140F00CC0403D3700D192320401C5A000A33CC0D0A",
+    "expect_ok": true,
+    "expect_crc_ok": true,
+    "expect_ack_hex": "78780512000A0DFE0D0A",
+    "expect_records": 1,
+    "expect_public": false
+  },
+  {
+    "name": "gt06_0x22_1",
+    "category": "gt06",
+    "input": "787817221A0C09140F00CC0403D3700D192320401C5A000B91500D0A",
+    "expect_ok": true,
+    "expect_crc_ok": true,
+    "expect_ack_hex": "78780522000B9AD90D0A",
+    "expect_records": 1,
+    "expect_public": true
+  },
+  {
+    "name": "gt06_0x22_2",
+    "category": "gt06",
+    "input": "787817221A0C09140F00CC0586AE9800037CF8401C5A000C6ECD0D0A",
+    "expect_ok": true,
+    "expect_crc_ok": true,
+    "expect_ack_hex": "78780522000CEE660D0A",
+    "expect_records": 1,
+    "expect_public": false
+  },
+  {
+    "name": "gt06_0x22_3",
+    "category": "gt06",
+    "input": "787817221A0C09140F00CC03A236601039144840105A000DEC3B0D0A",
+    "expect_ok": true,
+    "expect_crc_ok": true,
+    "expect_ack_hex": "78780522000DFFEF0D0A",
+    "expect_records": 1,
+    "expect_public": false
+  },
+  {
+    "name": "gt06_0x22_4",
+    "category": "gt06",
+    "input": "787817221A0C09140F00CC03D3DEE00EFB9A1040145A000E03E10D0A",
+    "expect_ok": true,
+    "expect_crc_ok": true,
+    "expect_ack_hex": "78780522000ECD740D0A",
+    "expect_records": 1,
+    "expect_public": false
+  },
+  {
+    "name": "gt06_0x16_5",
+    "category": "gt06",
+    "input": "78781C161A0C09140F00CC045E304007F0A2B0401C5A4C05040002000F7D420D0A",
+    "expect_ok": true,
+    "expect_crc_ok": true,
+    "expect_ack_hex": "78780516000F39320D0A",
+    "expect_records": 1,
+    "expect_public": false
+  },
+  {
+    "name": "gt06_0x26_6",
+    "category": "gt06",
+    "input": "78781C261A0C09140F00CC053DDEC00040998040145A4C050400020010150F0D0A",
+    "expect_ok": true,
+    "expect_crc_ok": true,
+    "expect_ack_hex": "78780526001057EA0D0A",
+    "expect_records": 1,
+    "expect_public": false
+  },
+  {
+    "name": "gt06_login_0x01",
+    "category": "gt06",
+    "input": "78780D0103500000000000060001154E0D0A",
+    "expect_ok": true,
+    "expect_crc_ok": true,
+    "expect_ack_hex": "787805010001D9DC0D0A",
+    "expect_records": 0
+  },
+  {
+    "name": "gt06_heartbeat_0x13",
+    "category": "gt06",
+    "input": "78780A134C050400010002B2BA0D0A",
+    "expect_ok": true,
+    "expect_crc_ok": true,
+    "expect_ack_hex": "787805130002DB6A0D0A",
+    "expect_records": 0
+  },
+  {
+    "name": "calamp_event_0",
+    "category": "calamp",
+    "input": "830803500000000000060102010200646B19B6C46B19B6C4164E24CFB73B75C0000007080000070801120C00000000000000",
+    "expect_ok": true,
+    "expect_crc_ok": true,
+    "expect_records": 1,
+    "expect_lat_e7": 374219983,
+    "expect_public": true
+  },
+  {
+    "name": "calamp_event_1",
+    "category": "calamp",
+    "input": "830803500000000000060102010200656B19B6C46B19B6C418F617D4CBC4C104000007080000070801120C00000000000000",
+    "expect_ok": true,
+    "expect_crc_ok": true,
+    "expect_records": 1,
+    "expect_lat_e7": 418781140,
+    "expect_public": false
+  },
+  {
+    "name": "calamp_event_2",
+    "category": "calamp",
+    "input": "830803500000000000060102010200666B19B6C46B19B6C4EBD007385A20B520000007080000070801120C00000000000000",
+    "expect_ok": true,
+    "expect_crc_ok": true,
+    "expect_records": 1,
+    "expect_lat_e7": -338688200,
+    "expect_public": false
+  },
+  {
+    "name": "calamp_event_3",
+    "category": "calamp",
+    "input": "830803500000000000060102010200676B19B6C46B19B6C411BD14AEC727B912000007080000070801120C00000000000000",
+    "expect_ok": true,
+    "expect_crc_ok": true,
+    "expect_records": 1,
+    "expect_lat_e7": 297604270,
+    "expect_public": false
+  },
+  {
+    "name": "imei_valid_350000",
+    "category": "imei",
+    "input": "350000000000006",
+    "expect_ok": true
+  },
+  {
+    "name": "imei_bad_350000",
+    "category": "imei",
+    "input": "350000000000007",
+    "expect_ok": false
+  },
+  {
+    "name": "imei_valid_352093",
+    "category": "imei",
+    "input": "352093089123458",
+    "expect_ok": true
+  },
+  {
+    "name": "imei_bad_352093",
+    "category": "imei",
+    "input": "352093089123459",
+    "expect_ok": false
+  },
+  {
+    "name": "imei_valid_861234",
+    "category": "imei",
+    "input": "861234567890127",
+    "expect_ok": true
+  },
+  {
+    "name": "imei_bad_861234",
+    "category": "imei",
+    "input": "861234567890128",
+    "expect_ok": false
+  },
+  {
+    "name": "imei_valid_358888",
+    "category": "imei",
+    "input": "358888050123450",
+    "expect_ok": true
+  },
+  {
+    "name": "imei_bad_358888",
+    "category": "imei",
+    "input": "358888050123451",
+    "expect_ok": false
+  },
+  {
+    "name": "imei_valid_013950",
+    "category": "imei",
+    "input": "013950001234567",
+    "expect_ok": true
+  },
+  {
+    "name": "imei_bad_013950",
+    "category": "imei",
+    "input": "013950001234568",
+    "expect_ok": false
+  },
+  {
+    "name": "neg_teltonika_bad_crc",
+    "category": "negative",
+    "input": "00000000000000398E01000001A25C71EDA001B73B75C0164E24CF001201120E004000EF0004000200EF0100F0010001004236100001001008831D2000000000010000276F",
+    "expect_ok": false,
+    "expect_public": true
+  },
+  {
+    "name": "neg_gt06_bad_crc",
+    "category": "negative",
+    "input": "787817221A0C09140F00CC0403D3700D192320401C5A00013E5F0D0A",
+    "expect_ok": false
+  },
+  {
+    "name": "neg_queclink_no_dollar",
+    "category": "negative",
+    "input": "+RESP:GTFRI,060100,350000000000006,0001",
+    "expect_ok": false
+  },
+  {
+    "name": "neg_teltonika_truncated",
+    "category": "negative",
+    "input": "00000000000000368E01",
+    "expect_ok": false
+  },
+  {
+    "name": "neg_unknown_bytes",
+    "category": "negative",
+    "input": "DEADBEEFCAFE",
+    "expect_ok": false
+  },
+  {
+    "name": "neg_lat_out_of_range",
+    "category": "negative",
+    "input": "00000000000000398E01000001A25C71EDA00100000000389FD980001201120E004000EF0004000200EF0100F0010001004236100001001008831D20000000000100002A83",
+    "expect_ok": false
+  }
+]
