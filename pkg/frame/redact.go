@@ -61,10 +61,10 @@ func Redact(raw []byte, hint Protocol) ([]byte, error) {
 	switch fr.Protocol {
 	case ProtoQueclink:
 		s := string(out)
-		if fr.IMEI != "" {
-			s = strings.ReplaceAll(s, fr.IMEI, SyntheticSafeIMEI)
-		}
 		fields := strings.Split(strings.TrimSuffix(strings.TrimSpace(s), "$"), ",")
+		if len(fields) > 2 && strings.TrimSpace(fields[2]) != "" {
+			fields[2] = SyntheticSafeIMEI
+		}
 		for i := 7; i < len(fields)-2; i++ {
 			if _, _, _, ok := isQueclinkGNSSTupleAt(fields, i); ok {
 				fields[i-2] = "-122.000000"
@@ -81,8 +81,38 @@ func Redact(raw []byte, hint Protocol) ([]byte, error) {
 			return encodeMaybeHex(out, isHex), nil
 		}
 		if fr.CodecID == 0x0C && fr.Command != nil {
+			if isTeltonikaUDPLike(out) {
+				redText := []byte("REDACTED")
+				avl := make([]byte, 0, 8+len(redText))
+				avl = append(avl, 0x0C, 0x01, fr.Command.TypeByte)
+				avl = appendUint32(avl, uint32(len(redText)))
+				avl = append(avl, redText...)
+				avl = append(avl, 0x01)
+				pktLen := 2 + 1 + 1 + 2 + 15 + len(avl)
+				udpOut := make([]byte, 2+pktLen)
+				binary.BigEndian.PutUint16(udpOut[0:2], uint16(pktLen))
+				binary.BigEndian.PutUint16(udpOut[2:4], fr.UDPPacketID)
+				udpOut[4] = 0x01
+				udpOut[5] = fr.UDPAVLPktID
+				binary.BigEndian.PutUint16(udpOut[6:8], 15)
+				copy(udpOut[8:23], []byte(SyntheticSafeIMEI))
+				copy(udpOut[23:], avl)
+				return encodeMaybeHex(udpOut, isHex), nil
+			}
 			rebuilt := BuildTeltonikaCodec12Frame(fr.Command.TypeByte, "REDACTED")
 			return encodeMaybeHex(rebuilt, isHex), nil
+		}
+		if len(fr.Records) == 0 {
+			if isTeltonikaUDPLike(out) {
+				copy(out[8:23], []byte(SyntheticSafeIMEI))
+				return encodeMaybeHex(out, isHex), nil
+			}
+			dataLen := int(binary.BigEndian.Uint32(out[4:8]))
+			if 8+dataLen+4 <= len(out) {
+				crc := CRC16IBM(out[8 : 8+dataLen])
+				binary.BigEndian.PutUint32(out[8+dataLen:8+dataLen+4], uint32(crc))
+			}
+			return encodeMaybeHex(out, isHex), nil
 		}
 		scrubTeltonikaRecords(fr.Records)
 		if isTeltonikaUDPLike(out) {
@@ -109,17 +139,22 @@ func Redact(raw []byte, hint Protocol) ([]byte, error) {
 		}
 		contentStart := 2 + lenFieldBytes + 1
 		crcEnd := 2 + lenFieldBytes + pktLen - 2
+		contentEnd := crcEnd - 2
 		switch fr.GT06Proto {
 		case 0x01:
-			bcd, _ := EncodeIMEIBCD(SyntheticSafeIMEI)
-			copy(out[contentStart:contentStart+8], bcd)
+			if contentStart+8 <= contentEnd {
+				bcd, _ := EncodeIMEIBCD(SyntheticSafeIMEI)
+				copy(out[contentStart:contentStart+8], bcd)
+			}
 		case 0x12, 0x22, 0x16, 0x26:
-			binary.BigEndian.PutUint32(out[contentStart+7:contentStart+11], 66600000)
-			binary.BigEndian.PutUint32(out[contentStart+11:contentStart+15], 219600000)
-			// Set North (bit 10) + West (bit 11) + GPS positioned (bit 12).
-			cs := binary.BigEndian.Uint16(out[contentStart+16 : contentStart+18])
-			cs |= (1 << 10) | (1 << 11) | (1 << 12)
-			binary.BigEndian.PutUint16(out[contentStart+16:contentStart+18], cs)
+			if contentStart+18 <= contentEnd {
+				binary.BigEndian.PutUint32(out[contentStart+7:contentStart+11], 66600000)
+				binary.BigEndian.PutUint32(out[contentStart+11:contentStart+15], 219600000)
+				// Set North (bit 10) + West (bit 11) + GPS positioned (bit 12).
+				cs := binary.BigEndian.Uint16(out[contentStart+16 : contentStart+18])
+				cs |= (1 << 10) | (1 << 11) | (1 << 12)
+				binary.BigEndian.PutUint16(out[contentStart+16:contentStart+18], cs)
+			}
 		}
 		crc := CRCITU(out[2:crcEnd])
 		binary.BigEndian.PutUint16(out[crcEnd:crcEnd+2], crc)

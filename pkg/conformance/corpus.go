@@ -15,27 +15,33 @@ var testdataFS embed.FS
 
 // GoldenCase represents one protocol conformance vector.
 type GoldenCase struct {
-	Name          string         `json:"name"`
-	Category      string         `json:"category"` // "teltonika", "queclink", "gt06", "calamp", "negative", "imei"
-	Input         string         `json:"input"`
-	Proto         frame.Protocol `json:"proto,omitempty"`
-	ExpectOK      bool           `json:"expect_ok"`
-	ExpectCRCOK   bool           `json:"expect_crc_ok"`
-	ExpectIMEI    string         `json:"expect_imei,omitempty"`
-	ExpectAckHex  string         `json:"expect_ack_hex,omitempty"`
-	ExpectAckText string         `json:"expect_ack_ascii,omitempty"`
-	ExpectRecords int            `json:"expect_records"`
-	ExpectLatE7   int64          `json:"expect_lat_e7,omitempty"`
-	ExpectLonE7   int64          `json:"expect_lon_e7,omitempty"`
-	ExpectPublic  bool           `json:"expect_public,omitempty"`
+	Name              string         `json:"name"`
+	Category          string         `json:"category"` // "teltonika", "queclink", "gt06", "calamp", "negative", "imei"
+	Input             string         `json:"input"`
+	Proto             frame.Protocol `json:"proto,omitempty"`
+	ExpectOK          bool           `json:"expect_ok"`
+	ExpectCRCOK       bool           `json:"expect_crc_ok"`
+	ExpectProto       frame.Protocol `json:"expect_proto,omitempty"`
+	ExpectIMEI        string         `json:"expect_imei,omitempty"`
+	ExpectAckHex      string         `json:"expect_ack_hex,omitempty"`
+	ExpectAckText     string         `json:"expect_ack_ascii,omitempty"`
+	ExpectRecords     int            `json:"expect_records"`
+	ExpectLatE7       int64          `json:"expect_lat_e7,omitempty"`
+	ExpectLonE7       int64          `json:"expect_lon_e7,omitempty"`
+	ExpectFixValid    *bool          `json:"expect_fix_valid,omitempty"`
+	ExpectAlarmCode   uint8          `json:"expect_alarm_code,omitempty"`
+	ExpectEvents      []string       `json:"expect_events,omitempty"`
+	ExpectErrorCode   string         `json:"expect_error_code,omitempty"`
+	ExpectCommandText string         `json:"expect_command_text,omitempty"`
+	ExpectPublic      bool           `json:"expect_public,omitempty"`
 }
 
-// Corpus holds all embedded conformance test vectors (50+ cases).
+// Corpus holds all embedded conformance test vectors (120+ cases).
 type Corpus struct {
 	Cases []GoldenCase
 }
 
-// LoadCorpus loads the embedded 50+ golden conformance suite.
+// LoadCorpus loads all embedded conformance JSON vector suites.
 func LoadCorpus() (*Corpus, error) {
 	entries, err := testdataFS.ReadDir("testdata")
 	if err != nil {

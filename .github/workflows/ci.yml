@@ -35,6 +35,7 @@ jobs:
 
       - name: Fuzz smoke checks
         run: |
-          for target in FuzzDecodeInput FuzzCheck FuzzRedact FuzzValidateIMEI FuzzParseDecimalScaled FuzzCRC16IBM FuzzCRCITU; do
-            go test -fuzz="^${target}$" -fuzztime=3s ./pkg/frame
+          go run ./cmd/gpsfuzz --proto all --iterations 5000 --seed 42
+          for target in FuzzDecodeInput FuzzCheck FuzzRedact FuzzDecodeTeltonika FuzzDecodeTeltonikaUDP FuzzDecodeQueclink FuzzDecodeGT06 FuzzDecodeCalAmp FuzzValidateIMEI FuzzIMEIBCDRoundTrip FuzzParseDecimalScaled FuzzFormatParseDecimalRoundTrip FuzzCRC16IBM FuzzCRCITU; do
+            go test -fuzz="^${target}$" -fuzztime=2s ./pkg/frame
           done

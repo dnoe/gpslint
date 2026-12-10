@@ -10,8 +10,8 @@ func TestOfflineGoldenSuite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rep.Results) < 50 {
-		t.Fatalf("expected >= 50 conformance vectors, got %d", len(rep.Results))
+	if len(rep.Results) < 110 {
+		t.Fatalf("expected >= 110 conformance vectors, got %d", len(rep.Results))
 	}
 	for _, r := range rep.Results {
 		if !r.Passed {
