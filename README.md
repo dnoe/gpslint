@@ -67,6 +67,7 @@ gpsconform --base-url http://127.0.0.1:8080 --tcp-addr 127.0.0.1:5027 --api-key 
 
 ## Protocol Datasheets & Calculators (`gpshook.dev/docs`)
 
+- [GpsHook vs. Flespi (€130 Floor) vs. Self-Hosted Traccar](https://gpshook.dev/docs/gpshook-vs-flespi-vs-self-hosted-traccar)
 - [Teltonika AVL IO ID Reference Table (420+ Parameters)](https://gpshook.dev/docs/teltonika-avl-io-id-reference-table)
 - [Teltonika Codec 8 vs Codec 8 Extended Hex Breakdown](https://gpshook.dev/docs/teltonika-codec-8-vs-codec-8-extended-hex-breakdown)
 - [Teltonika CRC-16/IBM Checksum Calculator & Algorithm](https://gpshook.dev/docs/teltonika-crc16-ibm-checksum-calculator)
@@ -74,6 +75,14 @@ gpsconform --base-url http://127.0.0.1:8080 --tcp-addr 127.0.0.1:5027 --api-key 
 - [Queclink `@Track` ASCII Protocol (`GTFRI`) & `+SACK` Reference](https://gpshook.dev/docs/queclink-atrack-gtfri-ascii-protocol-and-sack)
 - [Cold-Chain BLE EYE & 1-Wire Temperature Webhooks](https://gpshook.dev/docs/cold-chain-ble-1wire-temperature-webhooks)
 - [Complete GPS Protocol Docs Index](https://gpshook.dev/docs) · [LLMs.txt](https://gpshook.dev/llms.txt)
+
+## Free Local CLI (`gpslint`) vs. Hosted Socket Gateway (`gpshook.dev`)
+
+| Capability | `gpslint` (MIT CLI / MCP, `$0`) | `gpshook.dev` Hosted Gateway |
+| --- | --- | --- |
+| Best for | Offline hex/ASCII decoding, CRC-16/IMEI verification, redaction, synthetic `replay` load tests & `gpslint mcp` | 24/7 hardware TCP/UDP ingestion (`in.gpshook.dev`), HMAC webhooks & remote tracker commands |
+| Fleet Hardware & Downlink | Local capture files & one-shot `replay` tests | Persistent TCP/UDP termination (`:5027` Teltonika, `:5005` Queclink, `:5023` GT06, `:5011` CalAmp), `gpshook.telemetry/v1` / GeoJSON webhooks, Codec 12 & `AT+GT` downlink |
+| Pricing & OEM Rights | `$0` (MIT open source) | `$0/mo` Sandbox (5 devices); `$19/mo` Starter (50 devices + `$0.40`/extra); `$79/mo` Fleet (300 devices + `$0.25`/extra); `$249/mo` Scale (1,500 devices + `$0.15`/extra); `$0/yr` OEM rights |
 
 ## Exit Codes (`gpslint`)
 
