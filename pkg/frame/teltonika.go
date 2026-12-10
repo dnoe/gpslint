@@ -116,10 +116,11 @@ func DecodeTeltonika(raw []byte) (*Frame, error) {
 	if binary.BigEndian.Uint32(raw[0:4]) != 0 {
 		return nil, fmt.Errorf("invalid Teltonika preamble: expected 00000000")
 	}
-	dataLen := int(binary.BigEndian.Uint32(raw[4:8]))
-	if dataLen < 3 || 8+dataLen+4 > len(raw) {
-		return nil, fmt.Errorf("invalid data_field_length %d for packet size %d", dataLen, len(raw))
+	rawDataLen := binary.BigEndian.Uint32(raw[4:8])
+	if rawDataLen < 3 || uint64(rawDataLen) > uint64(len(raw)-12) {
+		return nil, fmt.Errorf("invalid data_field_length %d for packet size %d", rawDataLen, len(raw))
 	}
+	dataLen := int(rawDataLen)
 
 	payload := raw[8 : 8+dataLen]
 	actualCRC := binary.BigEndian.Uint32(raw[8+dataLen : 8+dataLen+4])
@@ -224,11 +225,12 @@ func decodeTeltonikaPayload(payload []byte) (byte, uint8, []Record, *CommandFram
 			if i == 0 {
 				firstType = typeByte
 			}
-			cmdLen := int(binary.BigEndian.Uint32(payload[pos+1 : pos+5]))
+			rawCmdLen := binary.BigEndian.Uint32(payload[pos+1 : pos+5])
 			pos += 5
-			if cmdLen < 0 || pos+cmdLen > end {
-				return 0, 0, nil, nil, fmt.Errorf("codec 12 command length %d exceeds payload", cmdLen)
+			if uint64(rawCmdLen) > uint64(end-pos) {
+				return 0, 0, nil, nil, fmt.Errorf("codec 12 command length %d exceeds payload", rawCmdLen)
 			}
+			cmdLen := int(rawCmdLen)
 			texts = append(texts, string(payload[pos:pos+cmdLen]))
 			pos += cmdLen
 		}

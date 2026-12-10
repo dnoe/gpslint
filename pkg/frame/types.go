@@ -123,14 +123,15 @@ func FormatE7(e7 int64) string {
 	return FormatScaled(e7, 7)
 }
 
+const maxFormatScaledDecimals = 128
+
 // FormatScaled converts a fixed-point integer scaled by 10^decimals into a decimal string without floats.
 func FormatScaled(val int64, decimals int) string {
 	if decimals <= 0 {
 		return strconv.FormatInt(val, 10)
 	}
-	scale := int64(1)
-	for i := 0; i < decimals; i++ {
-		scale *= 10
+	if decimals > maxFormatScaledDecimals {
+		decimals = maxFormatScaledDecimals
 	}
 	sign := ""
 	u := uint64(val)
@@ -138,9 +139,12 @@ func FormatScaled(val int64, decimals int) string {
 		sign = "-"
 		u = uint64(-val)
 	}
-	whole := u / uint64(scale)
-	frac := u % uint64(scale)
-	return fmt.Sprintf("%s%d.%0*d", sign, whole, decimals, frac)
+	digits := strconv.FormatUint(u, 10)
+	if len(digits) <= decimals {
+		return sign + "0." + strings.Repeat("0", decimals-len(digits)) + digits
+	}
+	split := len(digits) - decimals
+	return sign + digits[:split] + "." + digits[split:]
 }
 
 // ParseDecimalScaled parses a base-10 string like "-122.0840000" into integer units * 10^decimals.

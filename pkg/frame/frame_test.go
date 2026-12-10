@@ -493,3 +493,35 @@ func TestCalAmpEdgeCasesAndGT06Extended(t *testing.T) {
 		t.Fatalf("expected non-zero leading BCD nibble rejection")
 	}
 }
+
+func TestTeltonikaOverflowAndFormatScaledBounds(t *testing.T) {
+	// 32-bit addition overflow regression: 0x7FFFFFF5 + 12 wraps to a small positive/negative int32.
+	pkt := make([]byte, 16)
+	binary.BigEndian.PutUint32(pkt[4:8], 0x7FFFFFF5)
+	if _, err := DecodeTeltonika(pkt); err == nil {
+		t.Fatalf("expected DecodeTeltonika error for overflowing data_field_length")
+	}
+
+	// Codec 12 command length near int32 max must be rejected cleanly without overflow.
+	c12 := make([]byte, 20)
+	binary.BigEndian.PutUint32(c12[4:8], 8) // dataLen = 8
+	c12[8] = 0x0C                          // Codec 12
+	c12[9] = 0x01                          // num1 = 1
+	c12[10] = 0x05                         // request
+	binary.BigEndian.PutUint32(c12[11:15], 0x7FFFFFFF)
+	c12[15] = 0x01 // num2 = 1
+	if _, err := DecodeTeltonika(c12); err == nil {
+		t.Fatalf("expected DecodeTeltonika error for overflowing codec 12 cmdLen")
+	}
+
+	// FormatScaled must not divide by zero for decimals >= 64 or overflow on math.MinInt64.
+	if got := FormatScaled(5, 64); got != "0."+strings.Repeat("0", 63)+"5" {
+		t.Fatalf("FormatScaled(5, 64) = %q", got)
+	}
+	if got := FormatScaled(-9223372036854775808, 19); got != "-0.9223372036854775808" {
+		t.Fatalf("FormatScaled(MinInt64, 19) = %q", got)
+	}
+	if got := FormatScaled(42, 1000000); got != "0."+strings.Repeat("0", 126)+"42" {
+		t.Fatalf("FormatScaled(42, 1000000) unexpected len=%d", len(got))
+	}
+}
