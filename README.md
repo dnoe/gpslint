@@ -2,6 +2,8 @@
 
 Zero-dependency hardware GPS tracker protocol CLI, Go framing/checksum kernel (`pkg/frame` + `pkg/dict`), CRC-preserving PII/coordinate redactor, virtual moving-vehicle TCP/UDP simulator (`replay`), local stdio MCP server, and open-source golden conformance suite (`conformance` + `gpsconform`).
 
+**[gpshook.dev](https://gpshook.dev)** (Live Hex Dissector) · **[Protocol Datasheets](https://gpshook.dev/docs)** · **[LLMs.txt](https://gpshook.dev/llms.txt)**
+
 ## Install
 
 ```bash
@@ -62,6 +64,16 @@ gpsconform --profile all --strict-billing
 ```bash
 gpsconform --base-url http://127.0.0.1:8080 --tcp-addr 127.0.0.1:5027 --api-key "$GPSHOOK_API_KEY" --profile all --require-auth --strict-billing
 ```
+
+## Protocol Datasheets & Calculators (`gpshook.dev/docs`)
+
+- [Teltonika AVL IO ID Reference Table (420+ Parameters)](https://gpshook.dev/docs/teltonika-avl-io-id-reference-table)
+- [Teltonika Codec 8 vs Codec 8 Extended Hex Breakdown](https://gpshook.dev/docs/teltonika-codec-8-vs-codec-8-extended-hex-breakdown)
+- [Teltonika CRC-16/IBM Checksum Calculator & Algorithm](https://gpshook.dev/docs/teltonika-crc16-ibm-checksum-calculator)
+- [Concox & Jimi GT06 Binary Protocol (`0x7878`) & CRC-ITU](https://gpshook.dev/docs/concox-gt06-binary-protocol-7878-crc-itu)
+- [Queclink `@Track` ASCII Protocol (`GTFRI`) & `+SACK` Reference](https://gpshook.dev/docs/queclink-atrack-gtfri-ascii-protocol-and-sack)
+- [Cold-Chain BLE EYE & 1-Wire Temperature Webhooks](https://gpshook.dev/docs/cold-chain-ble-1wire-temperature-webhooks)
+- [Complete GPS Protocol Docs Index](https://gpshook.dev/docs) · [LLMs.txt](https://gpshook.dev/llms.txt)
 
 ## Exit Codes (`gpslint`)
 
