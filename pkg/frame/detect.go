@@ -36,13 +36,63 @@ func NormalizeInput(raw []byte) ([]byte, bool) {
 			}
 		}
 	}
-	// If it looks like plain base64 (not raw binary starting with 0x00, 0x78, 0x79, or 0x80..), try base64 decode.
-	if trimmed[0] != 0x00 && trimmed[0] != 0x78 && trimmed[0] != 0x79 && (trimmed[0]&0x80 == 0) {
-		if b64, err := base64.StdEncoding.DecodeString(string(trimmed)); err == nil && len(b64) >= 7 {
+	if isExactBinaryGT06(raw) {
+		return raw, false
+	}
+	if b64Str, ok := looksLikeBase64(trimmed); ok {
+		if b64, err := base64.StdEncoding.DecodeString(b64Str); err == nil && len(b64) >= 7 && DetectProtocol(b64) != ProtoUnknown {
 			return b64, false
 		}
 	}
 	return raw, false
+}
+
+func isExactBinaryGT06(raw []byte) bool {
+	if len(raw) < 10 || raw[len(raw)-2] != 0x0D || raw[len(raw)-1] != 0x0A {
+		return false
+	}
+	if raw[0] == 0x78 && raw[1] == 0x78 {
+		return 2+1+int(raw[2])+2 == len(raw)
+	}
+	if raw[0] == 0x79 && raw[1] == 0x79 {
+		return 2+2+int(binary.BigEndian.Uint16(raw[2:4]))+2 == len(raw)
+	}
+	return false
+}
+
+func looksLikeBase64(b []byte) (string, bool) {
+	if len(b) < 12 {
+		return "", false
+	}
+	var sb strings.Builder
+	sb.Grow(len(b))
+	padSeen := false
+	padCount := 0
+	for _, c := range b {
+		switch {
+		case c == ' ' || c == '\t' || c == '\r' || c == '\n':
+			continue
+		case (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '+' || c == '/':
+			if padSeen {
+				return "", false
+			}
+			sb.WriteByte(c)
+		case c == '=':
+			padSeen = true
+			padCount++
+			if padCount > 2 {
+				return "", false
+			}
+			sb.WriteByte(c)
+		default:
+			return "", false
+		}
+	}
+	s := sb.String()
+	if len(s) < 12 || len(s)%4 != 0 {
+		return "", false
+	}
+	return s, true
 }
 
 func looksLikeHexString(b []byte) bool {

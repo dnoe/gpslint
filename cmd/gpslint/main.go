@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -235,7 +236,11 @@ func cmdRedact(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 1
 	}
 	if *outPath == "" || *outPath == "-" {
-		_, _ = stdout.Write(append(redacted, '\n'))
+		if isPrintableASCII(redacted) {
+			_, _ = stdout.Write(append(redacted, '\n'))
+		} else {
+			_, _ = stdout.Write(redacted)
+		}
 		return 0
 	}
 	if err := os.WriteFile(*outPath, redacted, 0o644); err != nil {
@@ -664,10 +669,25 @@ func handleMCPTool(name string, args map[string]any) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		return map[string]string{"redacted": string(b)}, nil
+		if isPrintableASCII(b) {
+			return map[string]string{"redacted": string(b)}, nil
+		}
+		return map[string]string{"redacted": strings.ToUpper(hex.EncodeToString(b)), "encoding": "hex"}, nil
 	default:
 		return nil, errors.New("unknown tool: " + name)
 	}
+}
+
+func isPrintableASCII(b []byte) bool {
+	if len(b) == 0 {
+		return false
+	}
+	for _, c := range b {
+		if (c < 0x20 && c != '\t' && c != '\r' && c != '\n') || c > 0x7E {
+			return false
+		}
+	}
+	return true
 }
 
 func envFirst(k1, k2, def string) string {

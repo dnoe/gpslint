@@ -23,75 +23,267 @@ func BuildCalAmpACK(optsRaw []byte, seq uint16, origMsgType byte) []byte {
 	return out
 }
 
-func parseCalAmpOptions(raw []byte) (pos int, mobileIDBytes []byte, mobileIDType uint8, hasType bool, idOffset int, idLen int, err error) {
-	if len(raw) < 7 {
-		return 0, nil, 0, false, 0, 0, fmt.Errorf("calamp packet too short (%d bytes)", len(raw))
+type byteSpan struct {
+	offset int
+	length int
+}
+
+type calAmpOptions struct {
+	pos           int
+	mobileIDBytes []byte
+	mobileIDType  uint8
+	hasType       bool
+	idOffset      int
+	idLen         int
+	authOffset    int
+	authLen       int
+	extSensitive  []byteSpan
+}
+
+func parseCalAmpOptions(raw []byte) (calAmpOptions, bool, error) {
+	var out calAmpOptions
+	if len(raw) == 0 {
+		return out, true, fmt.Errorf("calamp packet empty")
 	}
 	if raw[0]&0x80 == 0 {
-		return 0, nil, 0, false, 0, 0, fmt.Errorf("calamp options bit 7 (0x80) not set")
+		return out, false, fmt.Errorf("calamp options bit 7 (0x80) not set")
 	}
 	opts := raw[0]
-	pos = 1
+	pos := 1
 
-	// Bit 6 (0x40) chains additional option extension bitmask bytes before option payloads.
-	extMask := opts
-	for extMask&0x40 != 0 {
-		if pos >= len(raw) {
-			return 0, nil, 0, false, 0, 0, fmt.Errorf("truncated option extension byte")
-		}
-		extMask = raw[pos]
-		pos++
-	}
-
+	// LMDirect options appear in ascending bit order 0..5, followed by Bit 6 (Options Extension).
 	if opts&0x01 != 0 { // Mobile ID present
 		if pos >= len(raw) {
-			return 0, nil, 0, false, 0, 0, fmt.Errorf("truncated mobile_id length")
+			return out, true, fmt.Errorf("truncated mobile_id length")
 		}
-		idLen = int(raw[pos])
+		idLen := int(raw[pos])
 		pos++
 		if pos+idLen > len(raw) {
-			return 0, nil, 0, false, 0, 0, fmt.Errorf("truncated mobile_id bytes")
+			return out, true, fmt.Errorf("truncated mobile_id bytes")
 		}
-		idOffset = pos
-		mobileIDBytes = raw[pos : pos+idLen]
+		out.idOffset = pos
+		out.idLen = idLen
+		out.mobileIDBytes = raw[pos : pos+idLen]
 		pos += idLen
 	}
 	if opts&0x02 != 0 { // Mobile ID Type present
 		if pos >= len(raw) {
-			return 0, nil, 0, false, 0, 0, fmt.Errorf("truncated mobile_id_type length")
+			return out, true, fmt.Errorf("truncated mobile_id_type length")
 		}
 		tLen := int(raw[pos])
 		pos++
 		if pos+tLen > len(raw) {
-			return 0, nil, 0, false, 0, 0, fmt.Errorf("truncated mobile_id_type bytes")
+			return out, true, fmt.Errorf("truncated mobile_id_type bytes")
 		}
 		if tLen == 1 {
-			mobileIDType = raw[pos]
-			hasType = true
+			out.mobileIDType = raw[pos]
+			out.hasType = true
 		}
 		pos += tLen
 	}
-	for _, flag := range []byte{0x04, 0x08, 0x10, 0x20} {
+	if opts&0x04 != 0 { // Auth Word present
+		if pos >= len(raw) {
+			return out, true, fmt.Errorf("truncated option 0x04")
+		}
+		aLen := int(raw[pos])
+		pos++
+		if pos+aLen > len(raw) {
+			return out, true, fmt.Errorf("truncated option 0x04 bytes")
+		}
+		out.authOffset = pos
+		out.authLen = aLen
+		pos += aLen
+	}
+	for _, flag := range []byte{0x08, 0x10, 0x20} {
 		if opts&flag != 0 {
 			if pos >= len(raw) {
-				return 0, nil, 0, false, 0, 0, fmt.Errorf("truncated option 0x%02X", flag)
+				return out, true, fmt.Errorf("truncated option 0x%02X", flag)
 			}
 			fLen := int(raw[pos])
 			pos += 1 + fLen
 			if pos > len(raw) {
-				return 0, nil, 0, false, 0, 0, fmt.Errorf("truncated option 0x%02X bytes", flag)
+				return out, true, fmt.Errorf("truncated option 0x%02X bytes", flag)
 			}
 		}
 	}
-	return pos, mobileIDBytes, mobileIDType, hasType, idOffset, idLen, nil
+
+	// Bit 6 (0x40): length-prefixed option extension bitmask bytes + TLVs.
+	hasExt := opts&0x40 != 0
+	for depth := 0; hasExt && depth < 8; depth++ {
+		if pos >= len(raw) {
+			return out, true, fmt.Errorf("truncated option extension length")
+		}
+		extLen := int(raw[pos])
+		pos++
+		if extLen == 0 {
+			return out, false, fmt.Errorf("invalid empty option extension")
+		}
+		if pos+extLen > len(raw) {
+			return out, true, fmt.Errorf("truncated option extension bytes")
+		}
+		extMaskBytes := raw[pos : pos+extLen]
+		pos += extLen
+		for maskIdx, extMask := range extMaskBytes {
+			for _, flag := range []byte{0x01, 0x02, 0x04, 0x08, 0x10, 0x20} {
+				if extMask&flag != 0 {
+					if pos >= len(raw) {
+						return out, true, fmt.Errorf("truncated ext option 0x%02X", flag)
+					}
+					fLen := int(raw[pos])
+					pos++
+					if pos+fLen > len(raw) {
+						return out, true, fmt.Errorf("truncated ext option 0x%02X bytes", flag)
+					}
+					if maskIdx == 0 && (flag == 0x01 || flag == 0x02) {
+						out.extSensitive = append(out.extSensitive, byteSpan{offset: pos, length: fLen})
+					}
+					pos += fLen
+				}
+			}
+		}
+		hasExt = (extMaskBytes[len(extMaskBytes)-1] & 0x40) != 0
+	}
+
+	out.pos = pos
+	return out, false, nil
 }
 
-// DecodeCalAmp parses CalAmp LMDirect UDP/TCP packets (options header + 4B message header + Event/ID/Mini Event report).
+// ExtractCalAmpAuthWord extracts the LMDirect Bit 2 (0x04) Authentication Word if present.
+func ExtractCalAmpAuthWord(raw []byte) string {
+	o, _, err := parseCalAmpOptions(raw)
+	if err != nil || o.authLen <= 0 || o.authOffset+o.authLen > len(raw) {
+		return ""
+	}
+	return strings.TrimSpace(string(raw[o.authOffset : o.authOffset+o.authLen]))
+}
+
+// DecodeCalAmpBCD decodes CalAmp packed BCD identifiers (trailing-0xF, leading-0, or general BCD).
+func DecodeCalAmpBCD(b []byte) (deviceID, imei string, ok bool) {
+	if len(b) == 8 {
+		if dec, err := DecodeIMEIBCD(b); err == nil {
+			return dec, dec, true
+		}
+	}
+	if len(b) == 0 {
+		return "", "", false
+	}
+	var digits []byte
+	seenPad := false
+	for _, v := range b {
+		hi := (v >> 4) & 0x0F
+		lo := v & 0x0F
+		for _, nib := range []byte{hi, lo} {
+			if nib == 0x0F {
+				seenPad = true
+				continue
+			}
+			if seenPad || nib > 9 {
+				return "", "", false
+			}
+			digits = append(digits, '0'+nib)
+		}
+	}
+	if len(digits) == 0 {
+		return "", "", false
+	}
+	deviceID = string(digits)
+	if len(deviceID) == 15 {
+		imei = deviceID
+	}
+	return deviceID, imei, true
+}
+
+// CalAmpFrameLen determines the next complete LMDirect frame in a TCP byte stream,
+// supporting both 2-byte big-endian length-prefixed frames and raw back-to-back LMDirect frames.
+func CalAmpFrameLen(acc []byte) (frameLen int, headerPrefixLen int, needMore bool, err error) {
+	if len(acc) == 0 {
+		return 0, 0, true, nil
+	}
+	// Mode A: 2-byte big-endian TCP length prefix
+	if acc[0]&0x80 == 0 {
+		if len(acc) < 3 {
+			return 0, 0, true, nil
+		}
+		declared := int(binary.BigEndian.Uint16(acc[0:2]))
+		if declared < 7 || acc[2]&0x80 == 0 {
+			return 0, 0, false, fmt.Errorf("invalid CalAmp TCP length prefix %d", declared)
+		}
+		if len(acc) < 2+declared {
+			return 0, 0, true, nil
+		}
+		return declared, 2, false, nil
+	}
+
+	// Mode B: Raw LMDirect frame
+	o, need, err := parseCalAmpOptions(acc)
+	if need {
+		return 0, 0, true, nil
+	}
+	if err != nil {
+		return 0, 0, false, err
+	}
+	if o.pos+4 > len(acc) {
+		return 0, 0, true, nil
+	}
+	msgType := acc[o.pos+1]
+	payloadStart := o.pos + 4
+	switch msgType {
+	case 0: // Null heartbeat (options + 4B header)
+		return payloadStart, 0, false, nil
+	case 1: // ACK/NAK (6B body)
+		if len(acc) < payloadStart+6 {
+			return 0, 0, true, nil
+		}
+		return payloadStart + 6, 0, false, nil
+	case 10: // Mini Event Report (19B body)
+		if len(acc) < payloadStart+19 {
+			return 0, 0, true, nil
+		}
+		return payloadStart + 19, 0, false, nil
+	case 2: // Event Report (38B + optional accumulator block)
+		if len(acc) < payloadStart+38 {
+			return 0, 0, true, nil
+		}
+		if len(acc) == payloadStart+38 || acc[payloadStart+38]&0x80 != 0 {
+			return payloadStart + 38, 0, false, nil
+		}
+		accCount := int(acc[payloadStart+38])
+		total := payloadStart + 40 + accCount*4
+		if len(acc) < total {
+			return 0, 0, true, nil
+		}
+		return total, 0, false, nil
+	case 8: // Locate Report (36B + optional accumulator block)
+		if len(acc) < payloadStart+36 {
+			return 0, 0, true, nil
+		}
+		if len(acc) == payloadStart+36 || acc[payloadStart+36]&0x80 != 0 {
+			return payloadStart + 36, 0, false, nil
+		}
+		accCount := int(acc[payloadStart+36])
+		total := payloadStart + 38 + accCount*4
+		if len(acc) < total {
+			return 0, 0, true, nil
+		}
+		return total, 0, false, nil
+	default: // Includes Type 3 ID Report
+		return len(acc), 0, false, nil
+	}
+}
+
+// DecodeCalAmp parses CalAmp LMDirect UDP/TCP packets (options header + 4B message header + Event/ID/Locate/Mini Event report).
 func DecodeCalAmp(raw []byte) (*Frame, error) {
-	pos, mobileIDBytes, mobileIDType, hasType, _, _, err := parseCalAmpOptions(raw)
+	if len(raw) < 7 {
+		return nil, fmt.Errorf("calamp packet too short (%d bytes)", len(raw))
+	}
+	o, _, err := parseCalAmpOptions(raw)
 	if err != nil {
 		return nil, err
 	}
+	pos := o.pos
+	mobileIDBytes := o.mobileIDBytes
+	mobileIDType := o.mobileIDType
+	hasType := o.hasType
 
 	var deviceID string
 	var imei string
@@ -105,11 +297,19 @@ func DecodeCalAmp(raw []byte) (*Frame, error) {
 			if dec, err := DecodeIMEIBCD(mobileIDBytes); err == nil {
 				deviceID = dec
 				imei = dec
+			} else if dID, decIMEI, ok := DecodeCalAmpBCD(mobileIDBytes); ok {
+				deviceID = dID
+				imei = decIMEI
 			} else {
 				deviceID = strings.ToUpper(hex.EncodeToString(mobileIDBytes))
 			}
 		default:
-			deviceID = strings.ToUpper(hex.EncodeToString(mobileIDBytes))
+			if dID, decIMEI, ok := DecodeCalAmpBCD(mobileIDBytes); ok {
+				deviceID = dID
+				imei = decIMEI
+			} else {
+				deviceID = strings.ToUpper(hex.EncodeToString(mobileIDBytes))
+			}
 		}
 		if imei == "" && len(deviceID) == 15 && allDigits(deviceID) {
 			imei = deviceID
@@ -144,11 +344,15 @@ func DecodeCalAmp(raw []byte) (*Frame, error) {
 	}
 
 	switch msgType {
-	case 1: // ID Report
+	case 0: // Null Message (keepalive / heartbeat)
+		fr.IsHeartbeat = true
+		return fr, nil
+
+	case 1, 3: // Type 1 = ACK/NAK, Type 3 = ID Report
 		fr.IsHandshakeOnly = true
 		return fr, nil
 
-	case 2: // Event Report
+	case 2, 8: // Type 2 = Event Report, Type 8 = Locate Report
 		if pos+26 > len(raw) {
 			return nil, fmt.Errorf("calamp event report too short (%d payload bytes)", len(raw)-pos)
 		}
@@ -185,7 +389,7 @@ func DecodeCalAmp(raw []byte) (*Frame, error) {
 				events = append(events, "ignition_off")
 			}
 		}
-		if pos+38 <= len(raw) {
+		if msgType == 2 && pos+38 <= len(raw) {
 			eventCode = raw[pos+37]
 		}
 

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf16"
 )
 
 // BuildGT06ACK builds the exact 10-byte Concox GT06 acknowledgment frame:
@@ -88,7 +89,7 @@ func DecodeGT06(raw []byte) (*Frame, error) {
 
 	// pktLen covers: proto(1) + content(N) + serial(2) + crc(2)
 	totalLen := 2 + lenFieldBytes + pktLen + 2
-	if pktLen < 5 || len(raw) < totalLen {
+	if pktLen < 5 || len(raw) != totalLen {
 		return nil, fmt.Errorf("GT06 packet length %d out of bounds for %d bytes", pktLen, len(raw))
 	}
 	if raw[totalLen-2] != 0x0D || raw[totalLen-1] != 0x0A {
@@ -104,7 +105,6 @@ func DecodeGT06(raw []byte) (*Frame, error) {
 	serial := binary.BigEndian.Uint16(raw[crcEnd-2 : crcEnd])
 	content := raw[2+lenFieldBytes+1 : crcEnd-2]
 
-	ack := BuildGT06ACK(proto, serial)
 	fr := &Frame{
 		Protocol:     ProtoGT06,
 		GT06Proto:    proto,
@@ -112,14 +112,20 @@ func DecodeGT06(raw []byte) (*Frame, error) {
 		CRCOK:        actualCRC == expectedCRC,
 		ExpectedCRC:  expectedCRC,
 		ActualCRC:    actualCRC,
-		AckBytes:     ack,
-		AckHex:       strings.ToUpper(hex.EncodeToString(ack)),
 	}
 
 	// 10-byte GT06 server ACK packet (pktLen == 5, zero content bytes).
 	if len(content) == 0 && pktLen == 5 {
 		fr.ReportType = fmt.Sprintf("ACK_0x%02X", proto)
 		return fr, nil
+	}
+
+	switch proto {
+	case 0x80, 0x15, 0x21:
+	default:
+		ack := BuildGT06ACK(proto, serial)
+		fr.AckBytes = ack
+		fr.AckHex = strings.ToUpper(hex.EncodeToString(ack))
 	}
 
 	switch proto {
@@ -142,7 +148,60 @@ func DecodeGT06(raw []byte) (*Frame, error) {
 		fr.IsHeartbeat = true
 		return fr, nil
 
-	case 0x12, 0x22, 0x16, 0x26: // GPS Location / Alarm
+	case 0x80, 0x15: // Server Command (0x80) or Terminal Command Response (0x15)
+		if len(content) < 5 {
+			return nil, fmt.Errorf("GT06 command 0x%02X payload too short (%d bytes)", proto, len(content))
+		}
+		cmdLen := int(content[0])
+		var textBytes []byte
+		if cmdLen >= 4 && 1+cmdLen <= len(content) {
+			textBytes = content[5 : 1+cmdLen]
+		} else {
+			textBytes = content[5:]
+		}
+		text := strings.TrimRight(string(textBytes), "\x00")
+		dir := "response"
+		fr.ReportType = "GT06_RESP_0x15"
+		if proto == 0x80 {
+			dir = "request"
+			fr.ReportType = "GT06_CMD_0x80"
+		}
+		fr.Command = &CommandFrame{
+			Direction: dir,
+			TypeByte:  proto,
+			Quantity:  1,
+			Text:      text,
+		}
+		return fr, nil
+
+	case 0x21: // Extended Terminal Command Response (ASCII or UTF-16BE)
+		if len(content) < 5 {
+			return nil, fmt.Errorf("GT06 command 0x21 payload too short (%d bytes)", len(content))
+		}
+		enc := content[4]
+		rawText := content[5:]
+		var text string
+		if enc == 0x02 && len(rawText) >= 2 {
+			nU16 := len(rawText) / 2
+			u16 := make([]uint16, nU16)
+			for i := 0; i < nU16; i++ {
+				u16[i] = binary.BigEndian.Uint16(rawText[2*i : 2*i+2])
+			}
+			text = string(utf16.Decode(u16))
+		} else {
+			text = string(rawText)
+		}
+		text = strings.TrimRight(text, "\x00")
+		fr.ReportType = "GT06_RESP_0x21"
+		fr.Command = &CommandFrame{
+			Direction: "response",
+			TypeByte:  0x21,
+			Quantity:  1,
+			Text:      text,
+		}
+		return fr, nil
+
+	case 0x12, 0x22, 0x16, 0x26, 0xA0, 0x27: // GPS Location / 4G Location / Alarm / 4G Alarm
 		if len(content) < 18 {
 			return nil, fmt.Errorf("GT06 location/alarm content too short (%d bytes)", len(content))
 		}
@@ -209,17 +268,61 @@ func DecodeGT06(raw []byte) (*Frame, error) {
 			}
 		}
 
-		// 0x16 / 0x26 alarm frames carry LBS block (1B lbsLen + lbsData) + 5B terminal status block.
-		if (proto == 0x16 || proto == 0x26) && len(content) >= 23 {
+		// 4G LTE 0xA0 location appends 4G LBS ([MCC 2B][MNC 1B/2B][LAC 4B][CellID 8B]) then ACC, UploadMode, Realtime, 4B Mileage.
+		if proto == 0xA0 && len(content) >= 20 {
+			mcc := binary.BigEndian.Uint16(content[18:20])
+			lbsBytes := 15 // 2B MCC + 1B MNC + 4B LAC + 8B CellID
+			if mcc&0x8000 != 0 {
+				lbsBytes = 16 // 2B MNC
+			}
+			off := 18 + lbsBytes
+			if len(content) > off {
+				acc := uint64(content[off] & 0x01)
+				rec.IO = append(rec.IO, IOElement{ID: 239, Size: 1, UintVal: acc, IntVal: int64(acc)})
+				if acc == 1 {
+					rec.Events = append(rec.Events, "ignition_on")
+				} else {
+					rec.Events = append(rec.Events, "ignition_off")
+				}
+				if len(content) >= off+7 {
+					mileageM := binary.BigEndian.Uint32(content[off+3 : off+7])
+					rec.IO = append(rec.IO, IOElement{ID: 16, Size: 4, UintVal: uint64(mileageM), IntVal: int64(mileageM)})
+				}
+			}
+		}
+
+		// 0x16 / 0x26 / 0x27 alarm frames carry LBS block + 5B terminal status block (+ optional 4B mileage on 0x27).
+		if (proto == 0x16 || proto == 0x26 || proto == 0x27) && len(content) >= 23 {
 			statusStart := -1
+			rem := len(content) - 18
 			lbsLen := int(content[18])
-			switch {
-			case lbsLen >= 9 && 18+lbsLen+5 <= len(content):
-				statusStart = 18 + lbsLen
-			case lbsLen >= 8 && 18+1+lbsLen+5 <= len(content):
-				statusStart = 18 + 1 + lbsLen
-			default:
-				statusStart = len(content) - 5
+			if proto == 0x16 || proto == 0x26 {
+				switch {
+				case lbsLen >= 8 && (rem == 1+lbsLen+5 || rem == 1+lbsLen+9):
+					statusStart = 18 + 1 + lbsLen
+				case lbsLen >= 9 && (rem == lbsLen+5 || rem == lbsLen+9):
+					statusStart = 18 + lbsLen
+				default:
+					statusStart = len(content) - 5
+				}
+			} else { // 0x27 4G LTE Alarm
+				if lbsLen >= 8 && lbsLen <= 20 && (rem == 1+lbsLen+5 || rem == 1+lbsLen+9) {
+					statusStart = 18 + 1 + lbsLen
+				} else if lbsLen >= 9 && lbsLen <= 20 && (rem == lbsLen+5 || rem == lbsLen+9) {
+					statusStart = 18 + lbsLen
+				} else if len(content) >= 20 {
+					mcc := binary.BigEndian.Uint16(content[18:20])
+					lbs4G := 15
+					if mcc&0x8000 != 0 {
+						lbs4G = 16
+					}
+					if rem == lbs4G+5 || rem == lbs4G+9 {
+						statusStart = 18 + lbs4G
+					}
+				}
+				if statusStart < 0 {
+					statusStart = len(content) - 5
+				}
 			}
 			if statusStart >= 0 && statusStart+5 <= len(content) {
 				termInfo := content[statusStart]
@@ -234,6 +337,10 @@ func DecodeGT06(raw []byte) (*Frame, error) {
 					IOElement{ID: 113, Size: 1, UintVal: batPct, IntVal: int64(batPct)},
 					IOElement{ID: 21, Size: 1, UintVal: uint64(gsmSig), IntVal: int64(gsmSig)},
 				)
+				if statusStart+9 <= len(content) {
+					mileageM := binary.BigEndian.Uint32(content[statusStart+5 : statusStart+9])
+					rec.IO = append(rec.IO, IOElement{ID: 16, Size: 4, UintVal: uint64(mileageM), IntVal: int64(mileageM)})
+				}
 
 				if alarmByte != 0 {
 					rec.AlarmCode = alarmByte

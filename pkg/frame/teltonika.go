@@ -23,7 +23,9 @@ func IsSignedTeltonikaIO(id uint16) bool {
 		59,             // Fuel Injection Timing
 		70,             // PCB Temperature
 		72, 73, 74, 75, // Dallas 1-Wire Temperature 1..4
-		115: // Engine Temperature (CAN)
+		115,      // Engine Temperature (CAN)
+		202, 204, // LLS 1/2 Temperature
+		272, 275, 278, 281: // BLE Fuel Temperature #1..#4
 		return true
 	default:
 		return false
@@ -117,7 +119,7 @@ func DecodeTeltonika(raw []byte) (*Frame, error) {
 		return nil, fmt.Errorf("invalid Teltonika preamble: expected 00000000")
 	}
 	rawDataLen := binary.BigEndian.Uint32(raw[4:8])
-	if rawDataLen < 3 || uint64(rawDataLen) > uint64(len(raw)-12) {
+	if rawDataLen < 3 || uint64(rawDataLen) != uint64(len(raw)-12) {
 		return nil, fmt.Errorf("invalid data_field_length %d for packet size %d", rawDataLen, len(raw))
 	}
 	dataLen := int(rawDataLen)

@@ -196,18 +196,23 @@ func GenerateValid(rng *rand.Rand, proto string) GeneratedSample {
 			opts |= 0x40
 		}
 		out = append(out, opts)
-		if useExtOpt {
-			out = append(out, 0x00)
-		}
 		if useASCII {
 			out = append(out, byte(len(imei)))
 			out = append(out, []byte(imei)...)
 			out = append(out, 0x01, 0x04) // Type 4 ASCII
 		} else {
-			bcd, _ := frame.EncodeIMEIBCD(imei)
+			var bcd []byte
+			if rng.IntN(2) == 0 {
+				bcd, _ = frame.EncodeIMEIBCDTrailingF(imei)
+			} else {
+				bcd, _ = frame.EncodeIMEIBCD(imei)
+			}
 			out = append(out, 0x08)
 			out = append(out, bcd...)
 			out = append(out, 0x01, 0x02) // Type 2 IMEI BCD
+		}
+		if useExtOpt {
+			out = append(out, 0x01, 0x01, 0x05, 0x11, 0x22, 0x33, 0x44, 0x55)
 		}
 		out = append(out, byte(rng.IntN(2)), msgType)
 		seq := uint16(rng.IntN(65535))

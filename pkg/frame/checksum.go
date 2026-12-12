@@ -146,12 +146,49 @@ func EncodeIMEIBCD(imei string) ([]byte, error) {
 	return out, nil
 }
 
-// DecodeIMEIBCD decodes an 8-byte GT06 BCD IMEI (stripping the leading zero nibble).
+// EncodeIMEIBCDTrailingF encodes a 15-digit IMEI into CalAmp 8-byte trailing-0xF packed BCD.
+func EncodeIMEIBCDTrailingF(imei string) ([]byte, error) {
+	if len(imei) != 15 {
+		return nil, fmt.Errorf("IMEI must be 15 digits")
+	}
+	for i := 0; i < 15; i++ {
+		if imei[i] < '0' || imei[i] > '9' {
+			return nil, fmt.Errorf("invalid digit in IMEI")
+		}
+	}
+	out := make([]byte, 8)
+	for i := 0; i < 7; i++ {
+		hi := imei[2*i] - '0'
+		lo := imei[2*i+1] - '0'
+		out[i] = (hi << 4) | lo
+	}
+	out[7] = ((imei[14] - '0') << 4) | 0x0F
+	return out, nil
+}
+
+// DecodeIMEIBCD decodes an 8-byte GT06 (leading 0x0) or CalAmp (trailing 0xF) BCD IMEI.
 func DecodeIMEIBCD(b []byte) (string, error) {
 	if len(b) != 8 {
 		return "", fmt.Errorf("BCD IMEI must be 8 bytes, got %d", len(b))
 	}
 	var digits [16]byte
+	if b[7]&0x0F == 0x0F {
+		for i := 0; i < 7; i++ {
+			hi := (b[i] >> 4) & 0x0F
+			lo := b[i] & 0x0F
+			if hi > 9 || lo > 9 {
+				return "", fmt.Errorf("non-BCD nibble at byte %d: 0x%02X", i, b[i])
+			}
+			digits[2*i] = '0' + hi
+			digits[2*i+1] = '0' + lo
+		}
+		hi7 := (b[7] >> 4) & 0x0F
+		if hi7 > 9 {
+			return "", fmt.Errorf("non-BCD nibble at byte 7: 0x%02X", b[7])
+		}
+		digits[14] = '0' + hi7
+		return string(digits[:15]), nil
+	}
 	for i := 0; i < 8; i++ {
 		hi := (b[i] >> 4) & 0x0F
 		lo := b[i] & 0x0F

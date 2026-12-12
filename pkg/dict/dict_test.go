@@ -1,6 +1,10 @@
 package dict
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/dnoe/gpslint/pkg/frame"
+)
 
 func TestDictionaryCountAndLookups(t *testing.T) {
 	all := AllTeltonikaIO()
@@ -26,5 +30,11 @@ func TestDictionaryCountAndLookups(t *testing.T) {
 	}
 	if matches := Explain("350000000000006"); len(matches) != 1 || matches[0].Category != "IMEI" {
 		t.Fatalf("unexpected Explain(IMEI): %+v", matches)
+	}
+	for _, e := range all {
+		wantSigned := e.ValueType == "Signed"
+		if gotSigned := frame.IsSignedTeltonikaIO(e.ID); gotSigned != wantSigned {
+			t.Fatalf("IO %d (%s) ValueType=%q != IsSignedTeltonikaIO=%v", e.ID, e.Name, e.ValueType, gotSigned)
+		}
 	}
 }

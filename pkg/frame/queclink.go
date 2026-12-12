@@ -34,6 +34,9 @@ func DecodeQueclink(raw []byte) (*Frame, error) {
 		return nil, fmt.Errorf("queclink frame must end with '$'")
 	}
 	body := strings.TrimSuffix(s, "$")
+	if strings.Contains(body, "$") {
+		return nil, fmt.Errorf("queclink frame contains multiple '$' delimiters")
+	}
 	if !strings.HasPrefix(body, "+RESP:GT") && !strings.HasPrefix(body, "+BUFF:GT") && !strings.HasPrefix(body, "+ACK:GT") {
 		return nil, fmt.Errorf("unsupported Queclink header")
 	}
@@ -92,7 +95,7 @@ func DecodeQueclink(raw []byte) (*Frame, error) {
 }
 
 func isQueclinkGNSSTupleAt(fields []string, tsIdx int) (latE7, lonE7 int64, t time.Time, ok bool) {
-	if tsIdx < 7 || tsIdx >= len(fields)-2 {
+	if tsIdx < 10 || tsIdx >= len(fields)-2 {
 		return 0, 0, time.Time{}, false
 	}
 	f := strings.TrimSpace(fields[tsIdx])
@@ -119,80 +122,186 @@ func isQueclinkGNSSTupleAt(fields []string, tsIdx int) (latE7, lonE7 int64, t ti
 	return lat, lon, parsed.UTC(), true
 }
 
+func isQueclinkNoFixAt(fields []string, ptStart int) bool {
+	if ptStart < 4 || ptStart+6 >= len(fields)-2 {
+		return false
+	}
+	lonStr := strings.TrimSpace(fields[ptStart+4])
+	latStr := strings.TrimSpace(fields[ptStart+5])
+	tsStr := strings.TrimSpace(fields[ptStart+6])
+	if lonStr == "" && latStr == "" && tsStr == "" {
+		return true
+	}
+	return false
+}
+
+func isHexShort(s string) bool {
+	if len(s) == 0 || len(s) > 2 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
+}
+
+func parseQueclinkSendTime(fields []string) time.Time {
+	sentStr := strings.TrimSpace(fields[len(fields)-2])
+	if len(sentStr) == 14 && allDigits(sentStr) {
+		if parsed, err := time.Parse("20060102150405", sentStr); err == nil {
+			return parsed.UTC()
+		}
+	}
+	return time.Unix(0, 0).UTC()
+}
+
+func buildQueclinkGNSSRecord(fields []string, tsIdx int, latE7, lonE7 int64, ts time.Time) Record {
+	altScaled, errAlt := ParseDecimalScaled(fields[tsIdx-3], 0)
+	hdg, _ := strconv.Atoi(strings.TrimSpace(fields[tsIdx-4]))
+	spdX10, _ := ParseDecimalScaled(fields[tsIdx-5], 1)
+	hdopX10, _ := ParseDecimalScaled(fields[tsIdx-6], 1)
+
+	altM := int32(0)
+	if errAlt == nil {
+		altM = int32(altScaled)
+	}
+	if hdg < 0 || hdg > 360 {
+		hdg = 0
+	}
+
+	return Record{
+		TimestampMs: ts.UnixMilli(),
+		RecordedAt:  ts.Format(time.RFC3339),
+		GNSS: GNSSElement{
+			LatE7:       latE7,
+			LonE7:       lonE7,
+			AltitudeM:   altM,
+			HeadingDeg:  uint16(hdg),
+			SpeedKmhX10: spdX10,
+			HDOPX10:     hdopX10,
+			FixValid:    latE7 != 0 || lonE7 != 0,
+		},
+	}
+}
+
 func extractQueclinkRecords(reportType string, fields []string) []Record {
 	var records []Record
+	sendTime := parseQueclinkSendTime(fields)
+	mileageIdx := -1
 
-	// Locate all GNSS tuples before Send Time (fields[len(fields)-2]):
+	// Structured multi-point GTFRI / GTERI parsing using Number (fields[7]) + deterministic point stride (12 or 11).
+	if (reportType == "GTFRI" || reportType == "GTERI") && len(fields) >= 20 {
+		if numPts, err := strconv.Atoi(strings.TrimSpace(fields[7])); err == nil && numPts >= 1 && numPts <= 64 {
+			chosenStride := 0
+			for _, stride := range []int{12, 11} {
+				endOff := 8 + numPts*stride
+				if endOff > len(fields)-4 {
+					continue
+				}
+				if numPts == 1 && stride == 12 {
+					if len(fields)-endOff < 6 {
+						continue
+					}
+					reserved := strings.TrimSpace(fields[19])
+					if reserved != "" && !isHexShort(reserved) {
+						continue
+					}
+				}
+				allMatch := true
+				for p := 0; p < numPts; p++ {
+					ptStart := 8 + p*stride
+					if _, _, _, ok := isQueclinkGNSSTupleAt(fields, ptStart+6); ok {
+						continue
+					}
+					if isQueclinkNoFixAt(fields, ptStart) {
+						continue
+					}
+					allMatch = false
+					break
+				}
+				if allMatch {
+					chosenStride = stride
+					break
+				}
+			}
+			if chosenStride > 0 {
+				for p := 0; p < numPts; p++ {
+					ptStart := 8 + p*chosenStride
+					if latE7, lonE7, ts, ok := isQueclinkGNSSTupleAt(fields, ptStart+6); ok {
+						records = append(records, buildQueclinkGNSSRecord(fields, ptStart+6, latE7, lonE7, ts))
+					} else {
+						records = append(records, Record{
+							TimestampMs: sendTime.UnixMilli(),
+							RecordedAt:  sendTime.Format(time.RFC3339),
+							GNSS:        GNSSElement{FixValid: false},
+						})
+					}
+				}
+				mileageIdx = 8 + numPts*chosenStride
+			}
+		}
+	}
+
+	// Generic GNSS tuple fallback for other report types or custom layouts:
 	// HDOP,Speed,Azimuth,Altitude,Longitude,Latitude,YYYYMMDDHHMMSS
-	for i := 7; i < len(fields)-2; i++ {
-		latE7, lonE7, ts, ok := isQueclinkGNSSTupleAt(fields, i)
-		if !ok {
-			continue
+	if len(records) == 0 {
+		for i := 10; i < len(fields)-2; i++ {
+			latE7, lonE7, ts, ok := isQueclinkGNSSTupleAt(fields, i)
+			if !ok {
+				continue
+			}
+			records = append(records, buildQueclinkGNSSRecord(fields, i, latE7, lonE7, ts))
+			// Skip ahead past the trailing cell IDs to avoid overlapping matches.
+			i += 4
 		}
-		altScaled, errAlt := ParseDecimalScaled(fields[i-3], 0)
-		hdg, _ := strconv.Atoi(strings.TrimSpace(fields[i-4]))
-		spdX10, _ := ParseDecimalScaled(fields[i-5], 1)
-		hdopX10, _ := ParseDecimalScaled(fields[i-6], 1)
-
-		altM := int32(0)
-		if errAlt == nil {
-			altM = int32(altScaled)
-		}
-		if hdg < 0 || hdg > 360 {
-			hdg = 0
-		}
-
-		records = append(records, Record{
-			TimestampMs: ts.UnixMilli(),
-			RecordedAt:  ts.Format(time.RFC3339),
-			GNSS: GNSSElement{
-				LatE7:       latE7,
-				LonE7:       lonE7,
-				AltitudeM:   altM,
-				HeadingDeg:  uint16(hdg),
-				SpeedKmhX10: spdX10,
-				HDOPX10:     hdopX10,
-				FixValid:    latE7 != 0 || lonE7 != 0,
-			},
-		})
-		// Skip ahead past the trailing cell IDs to avoid overlapping matches.
-		i += 4
 	}
 
 	if len(records) == 0 {
 		// Indoor / no-fix report: use Send Time at fields[len-2] and mark FixValid=false.
-		sentStr := strings.TrimSpace(fields[len(fields)-2])
-		t := time.Now().UTC()
-		if len(sentStr) == 14 && allDigits(sentStr) {
-			if parsed, err := time.Parse("20060102150405", sentStr); err == nil {
-				t = parsed.UTC()
-			}
-		}
 		records = append(records, Record{
-			TimestampMs: t.UnixMilli(),
-			RecordedAt:  t.Format(time.RFC3339),
+			TimestampMs: sendTime.UnixMilli(),
+			RecordedAt:  sendTime.Format(time.RFC3339),
 			GNSS:        GNSSElement{FixValid: false},
 		})
 	}
 
-	// Extract common trailing battery/odometer/GTERI mask/event metadata onto records.
+	// Extract common trailing battery/odometer/status/GTERI mask metadata onto records.
 	var ios []IOElement
+	var events []string
 	if (reportType == "GTFRI" || reportType == "GTERI") && len(fields) >= 20 {
 		if bat, err := strconv.ParseUint(strings.TrimSpace(fields[len(fields)-4]), 10, 64); err == nil && bat <= 100 {
 			ios = append(ios, IOElement{ID: 113, Size: 1, UintVal: bat, IntVal: int64(bat)})
 		}
-		for _, idx := range []int{len(fields) - 7, len(fields) - 6} {
-			if idx < 0 || idx >= len(fields) {
-				continue
+		if mileageIdx > 0 && mileageIdx < len(fields)-4 {
+			cand := strings.TrimSpace(fields[mileageIdx])
+			if cand != "" {
+				if odoKmX10, err := ParseDecimalScaled(cand, 1); err == nil && odoKmX10 >= 0 {
+					odoM := odoKmX10 * 100
+					ios = append(ios, IOElement{ID: 16, Size: 4, UintVal: uint64(odoM), IntVal: odoM})
+				}
 			}
-			cand := strings.TrimSpace(fields[idx])
-			if cand == "" || (idx == len(fields)-7 && !strings.Contains(cand, ".")) {
-				continue
-			}
-			if odoKmX10, err := ParseDecimalScaled(cand, 1); err == nil && odoKmX10 >= 0 {
-				odoM := odoKmX10 * 100
-				ios = append(ios, IOElement{ID: 16, Size: 4, UintVal: uint64(odoM), IntVal: odoM})
-				break
+		}
+		statusHex := strings.TrimSpace(fields[len(fields)-3])
+		if len(statusHex) == 6 {
+			if statusVal, err := strconv.ParseUint(statusHex, 16, 32); err == nil {
+				state := uint8(statusVal >> 16)
+				switch state {
+				case 0x41:
+					ios = append(ios, IOElement{ID: 239, Size: 1, UintVal: 1, IntVal: 1}, IOElement{ID: 240, Size: 1, UintVal: 0, IntVal: 0})
+					events = append(events, "ignition_on")
+				case 0x42:
+					ios = append(ios, IOElement{ID: 239, Size: 1, UintVal: 1, IntVal: 1}, IOElement{ID: 240, Size: 1, UintVal: 1, IntVal: 1})
+					events = append(events, "ignition_on")
+				case 0x21, 0x11:
+					ios = append(ios, IOElement{ID: 239, Size: 1, UintVal: 0, IntVal: 0}, IOElement{ID: 240, Size: 1, UintVal: 0, IntVal: 0})
+					events = append(events, "ignition_off")
+				case 0x22, 0x12:
+					ios = append(ios, IOElement{ID: 239, Size: 1, UintVal: 0, IntVal: 0}, IOElement{ID: 240, Size: 1, UintVal: 1, IntVal: 1})
+					events = append(events, "ignition_off")
+				}
 			}
 		}
 	}
@@ -204,7 +313,6 @@ func extractQueclinkRecords(reportType string, fields []string) []Record {
 		}
 	}
 
-	var events []string
 	switch reportType {
 	case "GTIGN":
 		events = append(events, "ignition_on")

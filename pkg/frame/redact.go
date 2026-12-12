@@ -65,7 +65,10 @@ func Redact(raw []byte, hint Protocol) ([]byte, error) {
 		if len(fields) > 2 && strings.TrimSpace(fields[2]) != "" {
 			fields[2] = SyntheticSafeIMEI
 		}
-		for i := 7; i < len(fields)-2; i++ {
+		if len(fields) > 3 && strings.TrimSpace(fields[3]) != "" {
+			fields[3] = "REDACTED"
+		}
+		for i := 10; i < len(fields)-2; i++ {
 			if _, _, _, ok := isQueclinkGNSSTupleAt(fields, i); ok {
 				fields[i-2] = "-122.000000"
 				fields[i-1] = "37.000000"
@@ -146,7 +149,7 @@ func Redact(raw []byte, hint Protocol) ([]byte, error) {
 				bcd, _ := EncodeIMEIBCD(SyntheticSafeIMEI)
 				copy(out[contentStart:contentStart+8], bcd)
 			}
-		case 0x12, 0x22, 0x16, 0x26:
+		case 0x12, 0x22, 0x16, 0x26, 0xA0, 0x27:
 			if contentStart+18 <= contentEnd {
 				binary.BigEndian.PutUint32(out[contentStart+7:contentStart+11], 66600000)
 				binary.BigEndian.PutUint32(out[contentStart+11:contentStart+15], 219600000)
@@ -155,34 +158,88 @@ func Redact(raw []byte, hint Protocol) ([]byte, error) {
 				cs |= (1 << 10) | (1 << 11) | (1 << 12)
 				binary.BigEndian.PutUint16(out[contentStart+16:contentStart+18], cs)
 			}
+		case 0x80, 0x15, 0x21:
+			redCmd := []byte("REDACTED")
+			var newContent []byte
+			if fr.GT06Proto == 0x21 {
+				newContent = make([]byte, 5+len(redCmd))
+				newContent[4] = 0x01 // ASCII encoding
+				copy(newContent[5:], redCmd)
+			} else {
+				origContent := out[contentStart:contentEnd]
+				hasLang := len(origContent) > 1+int(origContent[0])
+				extraLen := 0
+				if hasLang {
+					extraLen = 2
+				}
+				newContent = make([]byte, 5+len(redCmd)+extraLen)
+				newContent[0] = byte(4 + len(redCmd))
+				copy(newContent[5:], redCmd)
+			}
+			newPktLen := 1 + len(newContent) + 4
+			if lenFieldBytes == 1 && newPktLen <= 255 {
+				rebuilt := make([]byte, 2+1+newPktLen+2)
+				rebuilt[0], rebuilt[1], rebuilt[2], rebuilt[3] = 0x78, 0x78, byte(newPktLen), fr.GT06Proto
+				copy(rebuilt[4:], newContent)
+				binary.BigEndian.PutUint16(rebuilt[4+len(newContent):6+len(newContent)], fr.SerialNumber)
+				ce := 6 + len(newContent)
+				binary.BigEndian.PutUint16(rebuilt[ce:ce+2], CRCITU(rebuilt[2:ce]))
+				rebuilt[ce+2], rebuilt[ce+3] = 0x0D, 0x0A
+				return encodeMaybeHex(rebuilt, isHex), nil
+			}
+			rebuilt := make([]byte, 2+2+newPktLen+2)
+			rebuilt[0], rebuilt[1] = 0x79, 0x79
+			binary.BigEndian.PutUint16(rebuilt[2:4], uint16(newPktLen))
+			rebuilt[4] = fr.GT06Proto
+			copy(rebuilt[5:], newContent)
+			binary.BigEndian.PutUint16(rebuilt[5+len(newContent):7+len(newContent)], fr.SerialNumber)
+			ce := 7 + len(newContent)
+			binary.BigEndian.PutUint16(rebuilt[ce:ce+2], CRCITU(rebuilt[2:ce]))
+			rebuilt[ce+2], rebuilt[ce+3] = 0x0D, 0x0A
+			return encodeMaybeHex(rebuilt, isHex), nil
 		}
 		crc := CRCITU(out[2:crcEnd])
 		binary.BigEndian.PutUint16(out[crcEnd:crcEnd+2], crc)
 		return encodeMaybeHex(out, isHex), nil
 
 	case ProtoCalAmp:
-		pos, mobileIDBytes, mobileIDType, hasType, idOffset, idLen, err := parseCalAmpOptions(out)
+		o, _, err := parseCalAmpOptions(out)
 		if err != nil {
 			return nil, err
 		}
-		if idLen > 0 && idOffset+idLen <= len(out) {
+		if o.idLen > 0 && o.idOffset+o.idLen <= len(out) {
 			switch {
-			case idLen == 8:
-				bcd, _ := EncodeIMEIBCD(SyntheticSafeIMEI)
-				copy(out[idOffset:idOffset+8], bcd)
-			case idLen == 15 && ((hasType && mobileIDType == 4) || allDigits(string(mobileIDBytes))):
-				copy(out[idOffset:idOffset+15], []byte(SyntheticSafeIMEI))
-			case hasType && mobileIDType == 4:
-				for k := idOffset; k < idOffset+idLen; k++ {
+			case o.idLen == 8:
+				var bcd []byte
+				if out[o.idOffset+7]&0x0F == 0x0F {
+					bcd, _ = EncodeIMEIBCDTrailingF(SyntheticSafeIMEI)
+				} else {
+					bcd, _ = EncodeIMEIBCD(SyntheticSafeIMEI)
+				}
+				copy(out[o.idOffset:o.idOffset+8], bcd)
+			case o.idLen == 15 && ((o.hasType && o.mobileIDType == 4) || allDigits(string(o.mobileIDBytes))):
+				copy(out[o.idOffset:o.idOffset+15], []byte(SyntheticSafeIMEI))
+			case o.hasType && o.mobileIDType == 4:
+				for k := o.idOffset; k < o.idOffset+o.idLen; k++ {
 					out[k] = '0'
 				}
 			default:
-				clear(out[idOffset : idOffset+idLen])
+				clear(out[o.idOffset : o.idOffset+o.idLen])
 			}
 		}
-		hdrPos := pos + 4
+		if o.authLen > 0 && o.authOffset+o.authLen <= len(out) {
+			for k := o.authOffset; k < o.authOffset+o.authLen; k++ {
+				out[k] = '0'
+			}
+		}
+		for _, sp := range o.extSensitive {
+			if sp.length > 0 && sp.offset+sp.length <= len(out) {
+				clear(out[sp.offset : sp.offset+sp.length])
+			}
+		}
+		hdrPos := o.pos + 4
 		switch fr.ReportType {
-		case "LMDirect_Type2":
+		case "LMDirect_Type2", "LMDirect_Type8":
 			if hdrPos+16 <= len(out) {
 				binary.BigEndian.PutUint32(out[hdrPos+8:hdrPos+12], uint32FromInt32(syntheticLatE7))
 				binary.BigEndian.PutUint32(out[hdrPos+12:hdrPos+16], uint32FromInt32(syntheticLonE7))

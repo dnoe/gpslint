@@ -69,6 +69,35 @@ func TestCLISubcommands(t *testing.T) {
 	if !strings.Contains(out.String(), "gpslint") || !strings.Contains(out.String(), "Ignition") {
 		t.Fatalf("unexpected MCP output: %s", out.String())
 	}
+
+	// Binary redact on stdout must NOT append trailing 0x0A, and MCP gpslint_redact returns hex for binary input.
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"redact", "-"}, bytes.NewReader(wire), &out, &errBuf, http.DefaultClient); code != 0 {
+		t.Fatalf("binary redact failed code=%d stderr=%s", code, errBuf.String())
+	}
+	if chkBin, cerr := frame.Check(out.Bytes(), frame.ProtoTeltonikaCodec8E); cerr != nil || !chkBin.OK {
+		t.Fatalf("binary redact stdout failed Check (trailing newline?): len=%d chk=%+v err=%v", out.Len(), chkBin, cerr)
+	}
+
+	res, merr := handleMCPTool("gpslint_redact", map[string]any{"packet": hexPkt})
+	if merr != nil {
+		t.Fatalf("MCP gpslint_redact hex failed: %v", merr)
+	}
+	if m, ok := res.(map[string]string); !ok || m["redacted"] == "" {
+		t.Fatalf("unexpected MCP redact hex result: %#v", res)
+	}
+
+	resBin, merr := handleMCPTool("gpslint_redact", map[string]any{"packet": string([]byte{0xC0, 0x80, 0x00})})
+	_ = resBin
+	_ = merr
+	// Test binary Teltonika raw input where high bytes exist (0x8E):
+	rawRes, merr := handleMCPTool("gpslint_redact", map[string]any{"packet": string(wire), "proto": "teltonika_codec8e"})
+	if merr == nil {
+		if m, ok := rawRes.(map[string]string); !ok || (m["encoding"] != "hex" && !isPrintableASCII([]byte(m["redacted"]))) {
+			t.Fatalf("expected hex encoding for binary MCP redact, got %#v", rawRes)
+		}
+	}
 }
 
 func TestReplayProtocols(t *testing.T) {

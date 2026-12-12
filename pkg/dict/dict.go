@@ -34,15 +34,24 @@ var gt06Protocols = []Entry{
 	{Category: "Concox GT06", Code: "0x01", Name: "Login Message", Description: "Initial 8-byte BCD IMEI identification packet sent immediately after TCP connect."},
 	{Category: "Concox GT06", Code: "0x12", Name: "GPS Location Data", Description: "Legacy 18-byte GPS/LBS positioning frame (0x78 0x78 start bits) with course/hemisphere status."},
 	{Category: "Concox GT06", Code: "0x13", Name: "Heartbeat Status", Description: "Keepalive status packet carrying terminal info, voltage level, and GSM RSSI bars."},
+	{Category: "Concox GT06", Code: "0x15", Name: "Command Response (Legacy)", Description: "ASCII terminal command response carrying server flag and command output text."},
 	{Category: "Concox GT06", Code: "0x16", Name: "GPS + LBS Alarm", Description: "Combined location + alarm code frame (SOS, power cut, vibration, shock)."},
+	{Category: "Concox GT06", Code: "0x21", Name: "Extended Command Response", Description: "Online command response carrying server flag, ASCII/UTF-16BE encoding byte, and output text."},
 	{Category: "Concox GT06", Code: "0x22", Name: "Extended GPS Location (GT06N/E)", Description: "Modern Concox GPS location packet including ACC ignition, data upload mode, and mileage."},
 	{Category: "Concox GT06", Code: "0x26", Name: "Extended GPS Alarm", Description: "Extended alarm packet with language and terminal alarm flags."},
+	{Category: "Concox GT06", Code: "0x27", Name: "4G LTE GPS + LBS Alarm", Description: "4G Concox/Jimi LTE alarm packet with 1B/2B MNC cell IDs, terminal status, alarm code, and mileage."},
+	{Category: "Concox GT06", Code: "0x80", Name: "Server Command Request", Description: "Downlink server command packet carrying server flag and ASCII command payload."},
+	{Category: "Concox GT06", Code: "0xA0", Name: "4G LTE GPS + LBS Location", Description: "4G Concox/Jimi LTE positioning packet supporting 4B LAC, 8B Cell ID, ACC, and mileage."},
 }
 
 var calampMessages = []Entry{
-	{Category: "CalAmp LMDirect", Code: "LMDirect_Type1", Name: "ID Report", Description: "Unit identification, ESN/IMEI, firmware version, and script version report."},
-	{Category: "CalAmp LMDirect", Code: "LMDirect_Type2", Name: "Event Report", Description: "Primary UDP/TCP GNSS + accumulator + programmable Peg event report."},
+	{Category: "CalAmp LMDirect", Code: "LMDirect_Type0", Name: "Null Heartbeat", Description: "Service type 0/1 Null message used as a lightweight link keepalive or heartbeat."},
+	{Category: "CalAmp LMDirect", Code: "LMDirect_Type1", Name: "ACK / NAK", Description: "Acknowledgment / negative acknowledgment message confirming delivery of a sequenced packet."},
 	{Category: "CalAmp LMDirect", Code: "LMDirect_Type1_Ack", Name: "Server Acknowledged Reply", Description: "Service type 2, message type 1 server ACK required to halt UDP retransmission storms."},
+	{Category: "CalAmp LMDirect", Code: "LMDirect_Type2", Name: "Event Report", Description: "Primary UDP/TCP GNSS + accumulator + programmable Peg event report."},
+	{Category: "CalAmp LMDirect", Code: "LMDirect_Type3", Name: "ID Report", Description: "Unit identification, ESN/IMEI, firmware version, and script version report."},
+	{Category: "CalAmp LMDirect", Code: "LMDirect_Type8", Name: "Locate Report", Description: "Immediate/polled GNSS locate report sharing core kinematics header without event accumulators."},
+	{Category: "CalAmp LMDirect", Code: "LMDirect_Type10", Name: "Mini Event Report", Description: "Compressed 19-byte GNSS + input/event report for low-overhead cellular links."},
 }
 
 // Explain searches Teltonika IO IDs, Queclink report codes, GT06 protocol bytes,
