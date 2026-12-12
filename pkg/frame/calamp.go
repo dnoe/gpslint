@@ -125,9 +125,11 @@ func DecodeCalAmp(raw []byte) (*Frame, error) {
 	seq := binary.BigEndian.Uint16(raw[pos+2 : pos+4])
 	pos += 4
 
+	var ackBytes []byte
 	var ackHex string
 	if serviceType == 0x01 { // Acknowledged request
-		ackHex = strings.ToUpper(hex.EncodeToString(BuildCalAmpACK(optsRaw, seq, msgType)))
+		ackBytes = BuildCalAmpACK(optsRaw, seq, msgType)
+		ackHex = strings.ToUpper(hex.EncodeToString(ackBytes))
 	}
 
 	fr := &Frame{
@@ -138,6 +140,7 @@ func DecodeCalAmp(raw []byte) (*Frame, error) {
 		ReportType:   fmt.Sprintf("LMDirect_Type%d", msgType),
 		CRCOK:        true,
 		AckHex:       ackHex,
+		AckBytes:     ackBytes,
 	}
 
 	switch msgType {

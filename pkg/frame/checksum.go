@@ -6,19 +6,48 @@ import (
 	"strings"
 )
 
+var (
+	crc16IBMTable = func() [256]uint16 {
+		var t [256]uint16
+		for i := 0; i < 256; i++ {
+			c := uint16(i)
+			for j := 0; j < 8; j++ {
+				if c&1 != 0 {
+					c = (c >> 1) ^ 0xA001
+				} else {
+					c >>= 1
+				}
+			}
+			t[i] = c
+		}
+		return t
+	}()
+
+	crcITUTable = func() [256]uint16 {
+		var t [256]uint16
+		for i := 0; i < 256; i++ {
+			c := uint16(i)
+			for j := 0; j < 8; j++ {
+				if c&1 != 0 {
+					c = (c >> 1) ^ 0x8408
+				} else {
+					c >>= 1
+				}
+			}
+			t[i] = c
+		}
+		return t
+	}()
+
+	imeiReplacer = strings.NewReplacer("-", "", " ", "")
+)
+
 // CRC16IBM computes the Teltonika reflected CRC-16/IBM checksum
 // (polynomial 0xA001, initial value 0x0000, xorout 0x0000).
 func CRC16IBM(data []byte) uint16 {
 	var crc uint16
 	for _, b := range data {
-		crc ^= uint16(b)
-		for i := 0; i < 8; i++ {
-			if crc&1 != 0 {
-				crc = (crc >> 1) ^ 0xA001
-			} else {
-				crc >>= 1
-			}
-		}
+		crc = (crc >> 8) ^ crc16IBMTable[byte(crc)^b]
 	}
 	return crc
 }
@@ -28,14 +57,7 @@ func CRC16IBM(data []byte) uint16 {
 func CRCITU(data []byte) uint16 {
 	crc := uint16(0xFFFF)
 	for _, b := range data {
-		crc ^= uint16(b)
-		for i := 0; i < 8; i++ {
-			if crc&1 != 0 {
-				crc = (crc >> 1) ^ 0x8408
-			} else {
-				crc >>= 1
-			}
-		}
+		crc = (crc >> 8) ^ crcITUTable[byte(crc)^b]
 	}
 	return crc ^ 0xFFFF
 }
@@ -66,13 +88,25 @@ func ComputeIMEICheckDigit(prefix14 string) (byte, error) {
 
 // ValidateIMEI validates a 15-digit IMEI using Luhn Modulo-10 and returns structural metadata.
 func ValidateIMEI(imei string) (IMEIInfo, error) {
-	clean := strings.NewReplacer("-", "", " ", "").Replace(strings.TrimSpace(imei))
-	if len(clean) != 15 {
-		return IMEIInfo{}, fmt.Errorf("IMEI must be 15 digits, got %d", len(clean))
+	clean := imei
+	fast := len(clean) == 15
+	if fast {
+		for i := 0; i < 15; i++ {
+			if clean[i] < '0' || clean[i] > '9' {
+				fast = false
+				break
+			}
+		}
 	}
-	for i := 0; i < 15; i++ {
-		if clean[i] < '0' || clean[i] > '9' {
-			return IMEIInfo{}, fmt.Errorf("IMEI contains non-digit character %q", clean[i])
+	if !fast {
+		clean = imeiReplacer.Replace(strings.TrimSpace(imei))
+		if len(clean) != 15 {
+			return IMEIInfo{}, fmt.Errorf("IMEI must be 15 digits, got %d", len(clean))
+		}
+		for i := 0; i < 15; i++ {
+			if clean[i] < '0' || clean[i] > '9' {
+				return IMEIInfo{}, fmt.Errorf("IMEI contains non-digit character %q", clean[i])
+			}
 		}
 	}
 	exp, err := ComputeIMEICheckDigit(clean[:14])

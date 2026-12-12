@@ -57,9 +57,11 @@ func DecodeQueclink(raw []byte) (*Frame, error) {
 	default:
 		ackASCII = BuildQueclinkSACK(countHex)
 	}
+	var ackBytes []byte
 	ackHex := ""
 	if ackASCII != "" {
-		ackHex = strings.ToUpper(hex.EncodeToString([]byte(ackASCII)))
+		ackBytes = []byte(ackASCII)
+		ackHex = strings.ToUpper(hex.EncodeToString(ackBytes))
 	}
 
 	fr := &Frame{
@@ -69,6 +71,7 @@ func DecodeQueclink(raw []byte) (*Frame, error) {
 		CRCOK:      true, // ASCII framing delimited by header + '$'
 		AckASCII:   ackASCII,
 		AckHex:     ackHex,
+		AckBytes:   ackBytes,
 	}
 
 	if reportType == "GTHBD" {

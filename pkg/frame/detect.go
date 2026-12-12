@@ -127,11 +127,13 @@ func decodeWire(wire []byte, hint Protocol) (*Frame, error) {
 			if err != nil {
 				return nil, err
 			}
+			ack := BuildTeltonikaHandshakeACK(valid)
 			return &Frame{
 				Protocol:        ProtoTeltonikaCodec8E,
 				IMEI:            imei,
 				CRCOK:           valid,
-				AckHex:          strings.ToUpper(hex.EncodeToString(BuildTeltonikaHandshakeACK(valid))),
+				AckBytes:        ack,
+				AckHex:          strings.ToUpper(hex.EncodeToString(ack)),
 				IsHandshakeOnly: true,
 			}, nil
 		}
@@ -142,6 +144,11 @@ func decodeWire(wire []byte, hint Protocol) (*Frame, error) {
 	default:
 		return nil, fmt.Errorf("could not auto-detect tracker protocol")
 	}
+}
+
+// DecodeWire decodes raw wire bytes directly using an optional protocol hint without text normalization.
+func DecodeWire(wire []byte, hint Protocol) (*Frame, error) {
+	return decodeWire(wire, hint)
 }
 
 // DecodeInput decodes wire bytes, hex text, base64, or ASCII frames using an optional protocol hint.

@@ -36,6 +36,7 @@ type Frame struct {
 	ActualCRC       uint32        `json:"actual_crc,omitempty"`
 	AckHex          string        `json:"ack_hex,omitempty"`
 	AckASCII        string        `json:"ack_ascii,omitempty"`
+	AckBytes        []byte        `json:"-"`
 	IsHandshakeOnly bool          `json:"is_handshake_only,omitempty"`
 	IsHeartbeat     bool          `json:"is_heartbeat,omitempty"`
 	Command         *CommandFrame `json:"command,omitempty"`

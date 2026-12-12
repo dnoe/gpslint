@@ -104,6 +104,7 @@ func DecodeGT06(raw []byte) (*Frame, error) {
 	serial := binary.BigEndian.Uint16(raw[crcEnd-2 : crcEnd])
 	content := raw[2+lenFieldBytes+1 : crcEnd-2]
 
+	ack := BuildGT06ACK(proto, serial)
 	fr := &Frame{
 		Protocol:     ProtoGT06,
 		GT06Proto:    proto,
@@ -111,7 +112,8 @@ func DecodeGT06(raw []byte) (*Frame, error) {
 		CRCOK:        actualCRC == expectedCRC,
 		ExpectedCRC:  expectedCRC,
 		ActualCRC:    actualCRC,
-		AckHex:       strings.ToUpper(hex.EncodeToString(BuildGT06ACK(proto, serial))),
+		AckBytes:     ack,
+		AckHex:       strings.ToUpper(hex.EncodeToString(ack)),
 	}
 
 	// 10-byte GT06 server ACK packet (pktLen == 5, zero content bytes).

@@ -142,7 +142,9 @@ func DecodeTeltonika(raw []byte) (*Frame, error) {
 		Records:     records,
 	}
 	if cmd == nil || cmd.TypeByte != 0x06 {
-		fr.AckHex = strings.ToUpper(hex.EncodeToString(BuildTeltonikaACK(uint32(num1))))
+		ack := BuildTeltonikaACK(uint32(num1))
+		fr.AckBytes = ack
+		fr.AckHex = strings.ToUpper(hex.EncodeToString(ack))
 	}
 	return fr, nil
 }
@@ -189,7 +191,9 @@ func DecodeTeltonikaUDP(raw []byte) (*Frame, error) {
 		Records:     records,
 	}
 	if cmd == nil || cmd.TypeByte != 0x06 {
-		fr.AckHex = strings.ToUpper(hex.EncodeToString(BuildTeltonikaUDPACK(packetID, avlPacketID, num1)))
+		ack := BuildTeltonikaUDPACK(packetID, avlPacketID, num1)
+		fr.AckBytes = ack
+		fr.AckHex = strings.ToUpper(hex.EncodeToString(ack))
 	}
 	return fr, nil
 }
