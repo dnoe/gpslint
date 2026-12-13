@@ -31,7 +31,6 @@ func TestGPSFuzzOfflineAndSockets(t *testing.T) {
 	defer ln.Close()
 	var tcpConns atomic.Int32
 	go func() {
-		buf := make([]byte, 512)
 		for {
 			c, err := ln.Accept()
 			if err != nil {
@@ -40,6 +39,7 @@ func TestGPSFuzzOfflineAndSockets(t *testing.T) {
 			tcpConns.Add(1)
 			go func(conn net.Conn) {
 				defer conn.Close()
+				buf := make([]byte, 512)
 				_, _ = conn.Read(buf)
 			}(c)
 		}

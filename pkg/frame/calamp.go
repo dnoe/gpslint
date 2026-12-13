@@ -209,7 +209,7 @@ func CalAmpFrameLen(acc []byte) (frameLen int, headerPrefixLen int, needMore boo
 			return 0, 0, false, fmt.Errorf("invalid CalAmp TCP length prefix %d", declared)
 		}
 		if len(acc) < 2+declared {
-			return 0, 0, true, nil
+			return declared, 2, true, nil
 		}
 		return declared, 2, false, nil
 	}

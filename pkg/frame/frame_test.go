@@ -524,4 +524,10 @@ func TestTeltonikaOverflowAndFormatScaledBounds(t *testing.T) {
 	if got := FormatScaled(42, 1000000); got != "0."+strings.Repeat("0", 126)+"42" {
 		t.Fatalf("FormatScaled(42, 1000000) unexpected len=%d", len(got))
 	}
+
+	// Mode A truncated TCP length-prefixed header must report declared frameLen and headerPrefixLen=2.
+	fl, pl, needMore, err := CalAmpFrameLen([]byte{0x7F, 0xFF, 0x80, 0x01})
+	if err != nil || !needMore || fl != 0x7FFF || pl != 2 {
+		t.Fatalf("CalAmpFrameLen truncated Mode A = (%d, %d, %v, %v), want (32767, 2, true, nil)", fl, pl, needMore, err)
+	}
 }
