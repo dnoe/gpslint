@@ -505,9 +505,9 @@ func TestTeltonikaOverflowAndFormatScaledBounds(t *testing.T) {
 	// Codec 12 command length near int32 max must be rejected cleanly without overflow.
 	c12 := make([]byte, 20)
 	binary.BigEndian.PutUint32(c12[4:8], 8) // dataLen = 8
-	c12[8] = 0x0C                          // Codec 12
-	c12[9] = 0x01                          // num1 = 1
-	c12[10] = 0x05                         // request
+	c12[8] = 0x0C                           // Codec 12
+	c12[9] = 0x01                           // num1 = 1
+	c12[10] = 0x05                          // request
 	binary.BigEndian.PutUint32(c12[11:15], 0x7FFFFFFF)
 	c12[15] = 0x01 // num2 = 1
 	if _, err := DecodeTeltonika(c12); err == nil {
