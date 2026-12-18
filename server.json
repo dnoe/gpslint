@@ -3,7 +3,7 @@
   "name": "io.github.dnoe/gpslint",
   "title": "GPSLint (Telematics Binary)",
   "description": "Teltonika, Queclink, GT06 & CalAmp GPS binary decoder, simulator & MCP server.",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "websiteUrl": "https://gpshook.dev",
   "repository": {
     "url": "https://github.com/dnoe/gpslint",
@@ -12,7 +12,7 @@
   "packages": [
     {
       "registryType": "oci",
-      "identifier": "ghcr.io/dnoe/gpslint:0.3.3",
+      "identifier": "ghcr.io/dnoe/gpslint:0.3.4",
       "runtimeHint": "docker",
       "transport": {
         "type": "stdio"

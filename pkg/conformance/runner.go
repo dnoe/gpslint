@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -98,9 +99,27 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 			prof = "offline"
 		}
 	}
+	switch prof {
+	case "offline", "public", "zero-cost", "all":
+	default:
+		return nil, fmt.Errorf("unknown conformance profile %q (expected offline, public, zero-cost, or all)", prof)
+	}
+
+	webURL := strings.TrimRight(strings.TrimSpace(cfg.WebURL), "/")
+	apiURL := strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
+	if prof != "offline" && webURL == "" && apiURL == "" {
+		apiURL = "https://api.gpshook.dev"
+		webURL = "https://gpshook.dev"
+	}
+	if webURL == "" {
+		webURL = apiURL
+	}
+	if apiURL == "" {
+		apiURL = webURL
+	}
 
 	rep := &Report{
-		TargetURL: strings.TrimRight(cfg.BaseURL, "/"),
+		TargetURL: apiURL,
 		Profile:   prof,
 	}
 	record := func(res CheckResult) {
@@ -117,15 +136,6 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 
 	runOfflineChecks(corpus, record)
 
-	webURL := strings.TrimRight(strings.TrimSpace(cfg.WebURL), "/")
-	apiURL := strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
-	if webURL == "" {
-		webURL = apiURL
-	}
-	if apiURL == "" {
-		apiURL = webURL
-	}
-
 	if prof == "public" || prof == "zero-cost" || prof == "all" {
 		client := cfg.HTTPClient
 		if client == nil {
@@ -140,7 +150,7 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 			runPublicChecks(ctx, client, webURL, apiURL, corpus, record)
 		}
 		if apiURL != "" && (prof == "zero-cost" || prof == "all") && (cfg.APIKey != "" || cfg.RequireAuth) {
-			runAuthenticatedChecks(ctx, client, apiURL, cfg.APIKey, prof == "all", record)
+			runAuthenticatedChecks(ctx, client, apiURL, cfg.APIKey, prof == "all", cfg.StrictBilling, record)
 		}
 	}
 
@@ -387,19 +397,45 @@ func runPublicChecks(ctx context.Context, client *http.Client, webURL, apiURL st
 	}
 }
 
-func runAuthenticatedChecks(ctx context.Context, client *http.Client, apiURL, apiKey string, includeDecode bool, record func(CheckResult)) {
+type usageSnapshot struct {
+	PacketsUsed     int64 `json:"packets_used"`
+	ActiveDevices   int64 `json:"active_devices"`
+	MaxDevices      int64 `json:"max_devices"`
+	PacketsIncluded int64 `json:"packets_included"`
+}
+
+func fetchUsageSnapshot(ctx context.Context, client *http.Client, apiURL, apiKey string) (usageSnapshot, error) {
+	var snap usageSnapshot
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL+"/v1/usage", nil)
+	if err != nil {
+		return snap, err
+	}
+	req.Header.Set("Authorization", "Bearer "+apiKey)
+	resp, err := client.Do(req)
+	if err != nil {
+		return snap, err
+	}
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 16*1024))
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return snap, fmt.Errorf("GET /v1/usage status=%d", resp.StatusCode)
+	}
+	if err := json.Unmarshal(raw, &snap); err != nil {
+		return snap, fmt.Errorf("parse /v1/usage JSON: %w", err)
+	}
+	return snap, nil
+}
+
+func runAuthenticatedChecks(ctx context.Context, client *http.Client, apiURL, apiKey string, includeDecode, strictBilling bool, record func(CheckResult)) {
+	var beforeUsage usageSnapshot
+	var haveBeforeUsage bool
 	record(timedCheck("auth/usage", "auth", func() error {
-		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, apiURL+"/v1/usage", nil)
-		req.Header.Set("Authorization", "Bearer "+apiKey)
-		resp, err := client.Do(req)
+		snap, err := fetchUsageSnapshot(ctx, client, apiURL, apiKey)
 		if err != nil {
 			return err
 		}
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 16*1024))
-		_ = resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			return fmt.Errorf("GET /v1/usage status=%d", resp.StatusCode)
-		}
+		beforeUsage = snap
+		haveBeforeUsage = true
 		return nil
 	}))
 
@@ -425,6 +461,41 @@ func runAuthenticatedChecks(ctx context.Context, client *http.Client, apiURL, ap
 				if resp.StatusCode != http.StatusOK {
 					return fmt.Errorf("POST /v1/decode format=%s status=%d body=%s", fmtName, resp.StatusCode, string(raw))
 				}
+				if strictBilling {
+					for _, hdr := range []string{"X-Active-Devices", "X-Period-Packets-Used"} {
+						val := strings.TrimSpace(resp.Header.Get(hdr))
+						if val == "" {
+							return fmt.Errorf("POST /v1/decode format=%s missing %s header", fmtName, hdr)
+						}
+						n, perr := strconv.ParseInt(val, 10, 64)
+						if perr != nil || n < 0 {
+							return fmt.Errorf("POST /v1/decode format=%s invalid %s=%q", fmtName, hdr, val)
+						}
+					}
+				}
+			}
+			return nil
+		}))
+	}
+
+	if strictBilling {
+		record(timedCheck("auth/strict_billing_invariants", "auth", func() error {
+			if !haveBeforeUsage {
+				return fmt.Errorf("initial /v1/usage check did not succeed")
+			}
+			afterUsage, err := fetchUsageSnapshot(ctx, client, apiURL, apiKey)
+			if err != nil {
+				return err
+			}
+			if afterUsage.ActiveDevices < 0 || afterUsage.MaxDevices < 0 {
+				return fmt.Errorf("invalid negative usage fields: %+v", afterUsage)
+			}
+			if !includeDecode {
+				if afterUsage.PacketsUsed != beforeUsage.PacketsUsed {
+					return fmt.Errorf("zero-cost profile changed packets_used from %d to %d", beforeUsage.PacketsUsed, afterUsage.PacketsUsed)
+				}
+			} else if afterUsage.PacketsUsed < beforeUsage.PacketsUsed {
+				return fmt.Errorf("all profile packets_used decreased from %d to %d", beforeUsage.PacketsUsed, afterUsage.PacketsUsed)
 			}
 			return nil
 		}))

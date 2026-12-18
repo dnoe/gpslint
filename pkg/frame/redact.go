@@ -25,9 +25,12 @@ func scrubTeltonikaRecords(records []Record) {
 		for j := range records[i].IO {
 			el := &records[i].IO[j]
 			switch el.ID {
-			case 11, 14, 78, 207, 238: // ICCID1/2, iButton, RFID, User ID
+			case 11, 14, 76, 77, 78, 79, 80, 205, 206, 207, 238, 241, 636: // ICCID1/2, 1-Wire ROM IDs, iButton, Cell ID/LAC/PLMN, RFID, User ID
 				el.UintVal = 0
 				el.IntVal = 0
+				if el.BytesHex != "" {
+					el.BytesHex = strings.Repeat("0", len(el.BytesHex))
+				}
 			case 256, 385, 387: // VIN, BLE Beacon MACs, ISO6709 Coordinates
 				if el.BytesHex != "" {
 					el.BytesHex = strings.Repeat("0", len(el.BytesHex))
@@ -68,10 +71,19 @@ func Redact(raw []byte, hint Protocol) ([]byte, error) {
 		if len(fields) > 3 && strings.TrimSpace(fields[3]) != "" {
 			fields[3] = "REDACTED"
 		}
+		tailGuard := 2
+		if (fr.ReportType == "GTFRI" || fr.ReportType == "GTERI") && len(fields) >= 20 {
+			tailGuard = 4
+		}
 		for i := 10; i < len(fields)-2; i++ {
 			if _, _, _, ok := isQueclinkGNSSTupleAt(fields, i); ok {
 				fields[i-2] = "-122.000000"
 				fields[i-1] = "37.000000"
+				for k := 1; k <= 4 && i+k < len(fields)-tailGuard; k++ {
+					if strings.TrimSpace(fields[i+k]) != "" {
+						fields[i+k] = "0000"
+					}
+				}
 				i += 4
 			}
 		}
@@ -157,6 +169,85 @@ func Redact(raw []byte, hint Protocol) ([]byte, error) {
 				cs := binary.BigEndian.Uint16(out[contentStart+16 : contentStart+18])
 				cs |= (1 << 10) | (1 << 11) | (1 << 12)
 				binary.BigEndian.PutUint16(out[contentStart+16:contentStart+18], cs)
+
+				content := out[contentStart:contentEnd]
+				switch fr.GT06Proto {
+				case 0x12, 0x22:
+					if len(content) > 18 {
+						lbsEnd := 26
+						if lbsEnd > len(content) {
+							lbsEnd = len(content)
+						}
+						clear(content[18:lbsEnd])
+					}
+				case 0xA0:
+					if len(content) >= 20 {
+						mcc := binary.BigEndian.Uint16(content[18:20])
+						lbsBytes := 15
+						if mcc&0x8000 != 0 {
+							lbsBytes = 16
+						}
+						mncFlag := content[18] & 0x80
+						lbsEnd := 18 + lbsBytes
+						if lbsEnd > len(content) {
+							lbsEnd = len(content)
+						}
+						clear(content[18:lbsEnd])
+						content[18] = mncFlag
+					}
+				case 0x16, 0x26, 0x27:
+					if len(content) >= 23 {
+						statusStart := -1
+						rem := len(content) - 18
+						lbsLen := int(content[18])
+						lbsStart := 18
+						keepMNCFlag := false
+						if fr.GT06Proto == 0x16 || fr.GT06Proto == 0x26 {
+							switch {
+							case lbsLen >= 8 && (rem == 1+lbsLen+5 || rem == 1+lbsLen+9):
+								statusStart = 18 + 1 + lbsLen
+								lbsStart = 19
+							case lbsLen >= 9 && (rem == lbsLen+5 || rem == lbsLen+9):
+								statusStart = 18 + lbsLen
+							default:
+								statusStart = len(content) - 5
+							}
+						} else {
+							if lbsLen >= 8 && lbsLen <= 20 && (rem == 1+lbsLen+5 || rem == 1+lbsLen+9) {
+								statusStart = 18 + 1 + lbsLen
+								lbsStart = 19
+							} else if lbsLen >= 9 && lbsLen <= 20 && (rem == lbsLen+5 || rem == lbsLen+9) {
+								statusStart = 18 + lbsLen
+							} else if len(content) >= 20 {
+								mcc := binary.BigEndian.Uint16(content[18:20])
+								lbs4G := 15
+								if mcc&0x8000 != 0 {
+									lbs4G = 16
+								}
+								if rem == lbs4G+5 || rem == lbs4G+9 {
+									statusStart = 18 + lbs4G
+									keepMNCFlag = true
+								}
+							}
+							if statusStart < 0 {
+								statusStart = len(content) - 5
+							}
+						}
+						if statusStart > len(content) {
+							statusStart = len(content)
+						}
+						if lbsStart < statusStart {
+							var mncFlag byte
+							if keepMNCFlag {
+								mncFlag = content[18] & 0x80
+							}
+							clear(content[lbsStart:statusStart])
+							if keepMNCFlag {
+								content[18] = mncFlag
+							}
+						}
+					}
+				}
 			}
 		case 0x80, 0x15, 0x21:
 			redCmd := []byte("REDACTED")
@@ -203,54 +294,66 @@ func Redact(raw []byte, hint Protocol) ([]byte, error) {
 		return encodeMaybeHex(out, isHex), nil
 
 	case ProtoCalAmp:
-		o, _, err := parseCalAmpOptions(out)
+		body, modeA := unwrapCalAmpModeA(out)
+		if modeA {
+			body = append([]byte(nil), body...)
+		} else {
+			body = out
+		}
+		o, _, err := parseCalAmpOptions(body)
 		if err != nil {
 			return nil, err
 		}
-		if o.idLen > 0 && o.idOffset+o.idLen <= len(out) {
+		if o.idLen > 0 && o.idOffset+o.idLen <= len(body) {
 			switch {
 			case o.idLen == 8:
 				var bcd []byte
-				if out[o.idOffset+7]&0x0F == 0x0F {
+				if body[o.idOffset+7]&0x0F == 0x0F {
 					bcd, _ = EncodeIMEIBCDTrailingF(SyntheticSafeIMEI)
 				} else {
 					bcd, _ = EncodeIMEIBCD(SyntheticSafeIMEI)
 				}
-				copy(out[o.idOffset:o.idOffset+8], bcd)
+				copy(body[o.idOffset:o.idOffset+8], bcd)
 			case o.idLen == 15 && ((o.hasType && o.mobileIDType == 4) || allDigits(string(o.mobileIDBytes))):
-				copy(out[o.idOffset:o.idOffset+15], []byte(SyntheticSafeIMEI))
+				copy(body[o.idOffset:o.idOffset+15], []byte(SyntheticSafeIMEI))
 			case o.hasType && o.mobileIDType == 4:
 				for k := o.idOffset; k < o.idOffset+o.idLen; k++ {
-					out[k] = '0'
+					body[k] = '0'
 				}
 			default:
-				clear(out[o.idOffset : o.idOffset+o.idLen])
+				clear(body[o.idOffset : o.idOffset+o.idLen])
 			}
 		}
-		if o.authLen > 0 && o.authOffset+o.authLen <= len(out) {
+		if o.authLen > 0 && o.authOffset+o.authLen <= len(body) {
 			for k := o.authOffset; k < o.authOffset+o.authLen; k++ {
-				out[k] = '0'
+				body[k] = '0'
 			}
 		}
 		for _, sp := range o.extSensitive {
-			if sp.length > 0 && sp.offset+sp.length <= len(out) {
-				clear(out[sp.offset : sp.offset+sp.length])
+			if sp.length > 0 && sp.offset+sp.length <= len(body) {
+				clear(body[sp.offset : sp.offset+sp.length])
 			}
 		}
 		hdrPos := o.pos + 4
 		switch fr.ReportType {
 		case "LMDirect_Type2", "LMDirect_Type8":
-			if hdrPos+16 <= len(out) {
-				binary.BigEndian.PutUint32(out[hdrPos+8:hdrPos+12], uint32FromInt32(syntheticLatE7))
-				binary.BigEndian.PutUint32(out[hdrPos+12:hdrPos+16], uint32FromInt32(syntheticLonE7))
+			if hdrPos+16 <= len(body) {
+				binary.BigEndian.PutUint32(body[hdrPos+8:hdrPos+12], uint32FromInt32(syntheticLatE7))
+				binary.BigEndian.PutUint32(body[hdrPos+12:hdrPos+16], uint32FromInt32(syntheticLonE7))
 			}
 		case "LMDirect_Type10":
-			if hdrPos+12 <= len(out) {
-				binary.BigEndian.PutUint32(out[hdrPos+4:hdrPos+8], uint32FromInt32(syntheticLatE7))
-				binary.BigEndian.PutUint32(out[hdrPos+8:hdrPos+12], uint32FromInt32(syntheticLonE7))
+			if hdrPos+12 <= len(body) {
+				binary.BigEndian.PutUint32(body[hdrPos+4:hdrPos+8], uint32FromInt32(syntheticLatE7))
+				binary.BigEndian.PutUint32(body[hdrPos+8:hdrPos+12], uint32FromInt32(syntheticLonE7))
 			}
 		}
-		return encodeMaybeHex(out, isHex), nil
+		if modeA {
+			framed := make([]byte, 2+len(body))
+			binary.BigEndian.PutUint16(framed[0:2], uint16(len(body)))
+			copy(framed[2:], body)
+			return encodeMaybeHex(framed, isHex), nil
+		}
+		return encodeMaybeHex(body, isHex), nil
 
 	default:
 		return nil, fmt.Errorf("cannot redact unsupported protocol %s", fr.Protocol)

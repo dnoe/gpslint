@@ -6,12 +6,52 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"runtime/debug"
+	"strings"
 	"time"
 
 	"github.com/dnoe/gpslint/pkg/conformance"
 )
 
+var (
+	version = ""
+	commit  = ""
+)
+
+func resolveVersionInfo() (string, string) {
+	v := strings.TrimSpace(version)
+	c := strings.TrimSpace(commit)
+	if bi, ok := debug.ReadBuildInfo(); ok {
+		if v == "" {
+			mv := strings.TrimSpace(bi.Main.Version)
+			if mv != "" && mv != "(devel)" {
+				v = strings.TrimPrefix(mv, "v")
+			}
+		}
+		if c == "" {
+			for _, s := range bi.Settings {
+				if s.Key == "vcs.revision" && s.Value != "" {
+					if len(s.Value) > 7 {
+						c = s.Value[:7]
+					} else {
+						c = s.Value
+					}
+					break
+				}
+			}
+		}
+	}
+	if v == "" {
+		v = "dev"
+	}
+	if c == "" {
+		c = "dev"
+	}
+	return v, c
+}
+
 func main() {
+	showVersion := flag.Bool("version", false, "print gpsconform version and exit")
 	baseURL := flag.String("base-url", "", "API base URL (e.g. https://api.gpshook.dev)")
 	webURL := flag.String("web-url", "", "Web base URL (e.g. https://gpshook.dev)")
 	apiKey := flag.String("api-key", os.Getenv("GPSHOOK_API_KEY"), "Bearer API key")
@@ -21,6 +61,12 @@ func main() {
 	strictBilling := flag.Bool("strict-billing", false, "verify usage headers and spend cap invariants")
 	jsonOut := flag.Bool("json", false, "output JSON")
 	flag.Parse()
+
+	if *showVersion {
+		v, c := resolveVersionInfo()
+		fmt.Printf("gpsconform %s (%s)\n", v, c)
+		return
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()

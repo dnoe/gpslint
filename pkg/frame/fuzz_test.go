@@ -106,8 +106,14 @@ func FuzzDecodeGT06(f *testing.F) {
 	f.Add([]byte{0x78, 0x78, 0x0D, 0x01, 0x03, 0x50, 0x00, 0x00, 0x00, 0x00, 0x00, 0x06, 0x00, 0x01, 0x15, 0x4E, 0x0D, 0x0A})
 	f.Fuzz(func(t *testing.T, data []byte) {
 		fr, err := DecodeGT06(data)
-		if err == nil && fr.Command == nil && !strings.HasPrefix(fr.ReportType, "ACK_") && len(fr.AckHex) != 20 {
-			t.Fatalf("unexpected GT06 ACK hex len: %q", fr.AckHex)
+		if err == nil && fr.Command == nil && !strings.HasPrefix(fr.ReportType, "ACK_") {
+			wantLen := 20
+			if fr.GT06Proto == 0x8A {
+				wantLen = 32
+			}
+			if len(fr.AckHex) != wantLen {
+				t.Fatalf("unexpected GT06 ACK hex len: %q", fr.AckHex)
+			}
 		}
 	})
 }

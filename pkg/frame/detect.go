@@ -151,6 +151,9 @@ func DetectProtocol(wire []byte) Protocol {
 	if len(wire) >= 7 && (wire[0]&0x80) != 0 {
 		return ProtoCalAmp
 	}
+	if _, ok := unwrapCalAmpModeA(wire); ok {
+		return ProtoCalAmp
+	}
 	return ProtoUnknown
 }
 

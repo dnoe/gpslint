@@ -148,13 +148,25 @@ func parseCalAmpOptions(raw []byte) (calAmpOptions, bool, error) {
 	return out, false, nil
 }
 
+// unwrapCalAmpModeA strips a valid 2-byte big-endian TCP length prefix when present.
+func unwrapCalAmpModeA(wire []byte) ([]byte, bool) {
+	if len(wire) >= 9 && wire[0]&0x80 == 0 {
+		declared := int(binary.BigEndian.Uint16(wire[0:2]))
+		if declared >= 7 && declared == len(wire)-2 && wire[2]&0x80 != 0 {
+			return wire[2:], true
+		}
+	}
+	return wire, false
+}
+
 // ExtractCalAmpAuthWord extracts the LMDirect Bit 2 (0x04) Authentication Word if present.
 func ExtractCalAmpAuthWord(raw []byte) string {
-	o, _, err := parseCalAmpOptions(raw)
-	if err != nil || o.authLen <= 0 || o.authOffset+o.authLen > len(raw) {
+	inner, _ := unwrapCalAmpModeA(raw)
+	o, _, err := parseCalAmpOptions(inner)
+	if err != nil || o.authLen <= 0 || o.authOffset+o.authLen > len(inner) {
 		return ""
 	}
-	return strings.TrimSpace(string(raw[o.authOffset : o.authOffset+o.authLen]))
+	return strings.TrimSpace(string(inner[o.authOffset : o.authOffset+o.authLen]))
 }
 
 // DecodeCalAmpBCD decodes CalAmp packed BCD identifiers (trailing-0xF, leading-0, or general BCD).
@@ -240,42 +252,39 @@ func CalAmpFrameLen(acc []byte) (frameLen int, headerPrefixLen int, needMore boo
 			return 0, 0, true, nil
 		}
 		return payloadStart + 19, 0, false, nil
-	case 2: // Event Report (38B + optional accumulator block)
-		if len(acc) < payloadStart+38 {
+	case 2: // Event Report (38B core + 2B Accums/Spare + optional accumulators)
+		if len(acc) < payloadStart+40 {
 			return 0, 0, true, nil
 		}
-		if len(acc) == payloadStart+38 || acc[payloadStart+38]&0x80 != 0 {
-			return payloadStart + 38, 0, false, nil
-		}
-		accCount := int(acc[payloadStart+38])
+		accCount := int(acc[payloadStart+38] & 0x3F)
 		total := payloadStart + 40 + accCount*4
 		if len(acc) < total {
 			return 0, 0, true, nil
 		}
 		return total, 0, false, nil
-	case 8: // Locate Report (36B + optional accumulator block)
-		if len(acc) < payloadStart+36 {
+	case 8: // Locate Report (36B core + 2B Accums/Spare + optional accumulators)
+		if len(acc) < payloadStart+38 {
 			return 0, 0, true, nil
 		}
-		if len(acc) == payloadStart+36 || acc[payloadStart+36]&0x80 != 0 {
-			return payloadStart + 36, 0, false, nil
-		}
-		accCount := int(acc[payloadStart+36])
+		accCount := int(acc[payloadStart+36] & 0x3F)
 		total := payloadStart + 38 + accCount*4
 		if len(acc) < total {
 			return 0, 0, true, nil
 		}
 		return total, 0, false, nil
-	default: // Includes Type 3 ID Report
-		return len(acc), 0, false, nil
+	default: // Mode B cannot safely frame variable-length types such as Type 3 ID Report
+		return 0, 0, false, fmt.Errorf("calamp Mode B TCP framing unsupported for message type %d; use 2-byte Mode A length prefix", msgType)
 	}
 }
 
-// DecodeCalAmp parses CalAmp LMDirect UDP/TCP packets (options header + 4B message header + Event/ID/Locate/Mini Event report).
+// DecodeCalAmp parses CalAmp LMDirect UDP/TCP packets (options header + 4B message header + Event/ID/Locate/Mini Event report),
+// supporting both raw LMDirect payloads and Mode A 2-byte big-endian TCP length-prefixed frames.
 func DecodeCalAmp(raw []byte) (*Frame, error) {
-	if len(raw) < 7 {
+	inner, modeA := unwrapCalAmpModeA(raw)
+	if len(inner) < 7 {
 		return nil, fmt.Errorf("calamp packet too short (%d bytes)", len(raw))
 	}
+	raw = inner
 	o, _, err := parseCalAmpOptions(raw)
 	if err != nil {
 		return nil, err
@@ -329,6 +338,12 @@ func DecodeCalAmp(raw []byte) (*Frame, error) {
 	var ackHex string
 	if serviceType == 0x01 { // Acknowledged request
 		ackBytes = BuildCalAmpACK(optsRaw, seq, msgType)
+		if modeA && len(ackBytes) > 0 {
+			framed := make([]byte, 2+len(ackBytes))
+			binary.BigEndian.PutUint16(framed[0:2], uint16(len(ackBytes)))
+			copy(framed[2:], ackBytes)
+			ackBytes = framed
+		}
 		ackHex = strings.ToUpper(hex.EncodeToString(ackBytes))
 	}
 

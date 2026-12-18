@@ -27,13 +27,13 @@ gpslint check capture.hex
 gpslint explain IO:239
 gpslint explain IO:385
 gpslint explain GTFRI
-gpslint explain 352093089123456
+gpslint explain 352093089123458
 
 # Scrub IMEI and mask lat/lon coordinates while recomputing valid CRC-16/IBM or CRC-ITU checksums
 gpslint redact capture.hex -o safe_fixture.hex
 
 # Stream simulated moving-vehicle Teltonika/Queclink/GT06 packets against a local or remote TCP/UDP socket
-gpslint replay --proto teltonika --imei 352093089123456 --target 127.0.0.1:5027 --count 10
+gpslint replay --proto teltonika --imei 352093089123458 --target 127.0.0.1:5027 --count 10
 
 # Optional hosted canonical JSON / GeoJSON decode bridge (https://gpshook.dev)
 export GPSHOOK_API_KEY="gps_live_..."
@@ -45,7 +45,7 @@ gpslint mcp
 
 ## Protocol Conformance Suite (`gpsconform` & `conformance`)
 
-The `github.com/dnoe/gpslint/conformance` package embeds 50+ golden Teltonika, Queclink, GT06, CalAmp, CRC, ACK, and canonical JSON/GeoJSON fixtures and can be run against:
+The `github.com/dnoe/gpslint/pkg/conformance` package embeds 50+ golden Teltonika, Queclink, GT06, CalAmp, CRC, ACK, and canonical JSON/GeoJSON fixtures and can be run against:
 
 1. **Live production (`gpshook.dev` / `api.gpshook.dev`) — zero secrets, zero mutations:**
 

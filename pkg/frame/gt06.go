@@ -25,6 +25,35 @@ func BuildGT06ACK(proto byte, serial uint16) []byte {
 	return out
 }
 
+// BuildGT06TimeACK builds the 16-byte Concox GT06 UTC time calibration response for protocol 0x8A:
+// 0x78 0x78 0x0B 0x8A <YY MM DD hh mm ss> <serial_2B> <crc_itu_2B> 0x0D 0x0A.
+func BuildGT06TimeACK(serial uint16, now time.Time) []byte {
+	u := now.UTC()
+	out := make([]byte, 16)
+	out[0] = 0x78
+	out[1] = 0x78
+	out[2] = 0x0B
+	out[3] = 0x8A
+	yr := u.Year() - 2000
+	if yr < 0 {
+		yr = 0
+	} else if yr > 99 {
+		yr = yr % 100
+	}
+	out[4] = byte(yr)
+	out[5] = byte(u.Month())
+	out[6] = byte(u.Day())
+	out[7] = byte(u.Hour())
+	out[8] = byte(u.Minute())
+	out[9] = byte(u.Second())
+	binary.BigEndian.PutUint16(out[10:12], serial)
+	crc := CRCITU(out[2:12])
+	binary.BigEndian.PutUint16(out[12:14], crc)
+	out[14] = 0x0D
+	out[15] = 0x0A
+	return out
+}
+
 func gt06BatteryPctFromLevel(level uint8) uint64 {
 	switch level {
 	case 0:
@@ -115,13 +144,18 @@ func DecodeGT06(raw []byte) (*Frame, error) {
 	}
 
 	// 10-byte GT06 server ACK packet (pktLen == 5, zero content bytes).
-	if len(content) == 0 && pktLen == 5 {
+	// Exclude 0x8A (device Time Check request), which also has pktLen == 5 and requires a 16-byte UTC reply.
+	if len(content) == 0 && pktLen == 5 && proto != 0x8A {
 		fr.ReportType = fmt.Sprintf("ACK_0x%02X", proto)
 		return fr, nil
 	}
 
 	switch proto {
 	case 0x80, 0x15, 0x21:
+	case 0x8A:
+		ack := BuildGT06TimeACK(serial, time.Now().UTC())
+		fr.AckBytes = ack
+		fr.AckHex = strings.ToUpper(hex.EncodeToString(ack))
 	default:
 		ack := BuildGT06ACK(proto, serial)
 		fr.AckBytes = ack
@@ -129,6 +163,11 @@ func DecodeGT06(raw []byte) (*Frame, error) {
 	}
 
 	switch proto {
+	case 0x8A: // Device Time Check / Calibration Request -> 16-byte UTC reply
+		fr.ReportType = "GT06_TIME_0x8A"
+		fr.IsHandshakeOnly = true
+		return fr, nil
+
 	case 0x01: // Login with 8-byte BCD IMEI
 		if len(content) < 8 {
 			return nil, fmt.Errorf("GT06 login payload too short (%d bytes)", len(content))
@@ -141,7 +180,7 @@ func DecodeGT06(raw []byte) (*Frame, error) {
 		fr.IsHandshakeOnly = true
 		return fr, nil
 
-	case 0x13: // Heartbeat / Status
+	case 0x13, 0x23: // 2G Heartbeat (0x13) / 4G LTE Heartbeat (0x23)
 		if len(content) < 3 {
 			return nil, fmt.Errorf("GT06 heartbeat payload too short (%d bytes)", len(content))
 		}
