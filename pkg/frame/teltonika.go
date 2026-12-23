@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 )
@@ -25,7 +26,10 @@ func IsSignedTeltonikaIO(id uint16) bool {
 		72, 73, 74, 75, // Dallas 1-Wire Temperature 1..4
 		115,      // Engine Temperature (CAN)
 		202, 204, // LLS 1/2 Temperature
-		272, 275, 278, 281: // BLE Fuel Temperature #1..#4
+		272, 275, 278, 281, // BLE Fuel Temperature #1..#4
+		10800, 10801, 10802, 10803, // EYE Sensor Temperature #1..#4
+		10816, 10817, 10818, 10819, // EYE Sensor Pitch #1..#4
+		10820, 10821, 10822, 10823: // EYE Sensor Roll #1..#4
 		return true
 	default:
 		return false
@@ -143,7 +147,7 @@ func DecodeTeltonika(raw []byte) (*Frame, error) {
 		Command:     cmd,
 		Records:     records,
 	}
-	if cmd == nil || cmd.TypeByte != 0x06 {
+	if crcOK && codecID != 0x0C && codecID != 0x0D && codecID != 0x0E {
 		ack := BuildTeltonikaACK(uint32(num1))
 		fr.AckBytes = ack
 		fr.AckHex = strings.ToUpper(hex.EncodeToString(ack))
@@ -192,7 +196,7 @@ func DecodeTeltonikaUDP(raw []byte) (*Frame, error) {
 		Command:     cmd,
 		Records:     records,
 	}
-	if cmd == nil || cmd.TypeByte != 0x06 {
+	if codecID != 0x0C && codecID != 0x0D && codecID != 0x0E {
 		ack := BuildTeltonikaUDPACK(packetID, avlPacketID, num1)
 		fr.AckBytes = ack
 		fr.AckHex = strings.ToUpper(hex.EncodeToString(ack))
@@ -214,19 +218,19 @@ func decodeTeltonikaPayload(payload []byte) (byte, uint8, []Record, *CommandFram
 	pos := 2
 	end := len(payload) - 1
 
-	if codecID == 0x0C {
+	if codecID == 0x0C || codecID == 0x0D || codecID == 0x0E {
 		if num1 == 0 {
-			return 0, 0, nil, nil, fmt.Errorf("codec 12 quantity must be >= 1")
+			return 0, 0, nil, nil, fmt.Errorf("codec %d quantity must be >= 1", codecID)
 		}
 		var firstType uint8
 		var texts []string
 		for i := 0; i < int(num1); i++ {
 			if pos+5 > end {
-				return 0, 0, nil, nil, fmt.Errorf("codec 12 command %d header truncated", i)
+				return 0, 0, nil, nil, fmt.Errorf("codec %d command %d header truncated", codecID, i)
 			}
 			typeByte := payload[pos]
-			if typeByte != 0x05 && typeByte != 0x06 {
-				return 0, 0, nil, nil, fmt.Errorf("unsupported codec 12 type byte 0x%02X", typeByte)
+			if typeByte != 0x05 && typeByte != 0x06 && typeByte != 0x07 {
+				return 0, 0, nil, nil, fmt.Errorf("unsupported codec %d type byte 0x%02X", codecID, typeByte)
 			}
 			if i == 0 {
 				firstType = typeByte
@@ -234,17 +238,25 @@ func decodeTeltonikaPayload(payload []byte) (byte, uint8, []Record, *CommandFram
 			rawCmdLen := binary.BigEndian.Uint32(payload[pos+1 : pos+5])
 			pos += 5
 			if uint64(rawCmdLen) > uint64(end-pos) {
-				return 0, 0, nil, nil, fmt.Errorf("codec 12 command length %d exceeds payload", rawCmdLen)
+				return 0, 0, nil, nil, fmt.Errorf("codec %d command length %d exceeds payload", codecID, rawCmdLen)
 			}
 			cmdLen := int(rawCmdLen)
-			texts = append(texts, string(payload[pos:pos+cmdLen]))
+			if codecID == 0x0D && cmdLen >= 4 {
+				// Codec 13 prepends a 4-byte Unix timestamp before the ASCII response.
+				texts = append(texts, string(payload[pos+4:pos+cmdLen]))
+			} else if codecID == 0x0E && cmdLen >= 8 {
+				// Codec 14 prepends an 8-byte IMEI before the command text.
+				texts = append(texts, string(payload[pos+8:pos+cmdLen]))
+			} else {
+				texts = append(texts, string(payload[pos:pos+cmdLen]))
+			}
 			pos += cmdLen
 		}
 		if pos != end {
-			return 0, 0, nil, nil, fmt.Errorf("unexpected trailing %d bytes in codec 12 payload", end-pos)
+			return 0, 0, nil, nil, fmt.Errorf("unexpected trailing %d bytes in codec %d payload", end-pos, codecID)
 		}
 		dir := "request"
-		if firstType == 0x06 {
+		if firstType == 0x06 || firstType == 0x07 {
 			dir = "response"
 		}
 		return codecID, num1, nil, &CommandFrame{
@@ -257,6 +269,9 @@ func decodeTeltonikaPayload(payload []byte) (byte, uint8, []Record, *CommandFram
 
 	if codecID != 0x08 && codecID != 0x8E && codecID != 0x10 {
 		return 0, 0, nil, nil, fmt.Errorf("unsupported Teltonika codec 0x%02X", codecID)
+	}
+	if num1 == 0 {
+		return 0, 0, nil, nil, fmt.Errorf("teltonika AVL codec 0x%02X record count must be >= 1", codecID)
 	}
 
 	records := make([]Record, 0, int(num1))
@@ -402,7 +417,9 @@ func decodeTeltonikaPayload(payload []byte) (byte, uint8, []Record, *CommandFram
 				case 8:
 					v := binary.BigEndian.Uint64(payload[pos : pos+8])
 					el.UintVal = v
-					el.IntVal = int64(v)
+					if signed || v <= math.MaxInt64 {
+						el.IntVal = int64(v)
+					}
 				}
 				pos += width
 				ios = append(ios, el)
@@ -430,9 +447,10 @@ func decodeTeltonikaPayload(payload []byte) (byte, uint8, []Record, *CommandFram
 				rawBytes := payload[pos : pos+vLen]
 				pos += vLen
 				ios = append(ios, IOElement{
-					ID:       id,
-					Size:     vLen,
-					BytesHex: strings.ToUpper(hex.EncodeToString(rawBytes)),
+					ID:          id,
+					Size:        vLen,
+					VariableLen: true,
+					BytesHex:    strings.ToUpper(hex.EncodeToString(rawBytes)),
 				})
 			}
 		}
@@ -462,6 +480,10 @@ func teltonikaProtoName(codecID uint8) Protocol {
 		return ProtoTeltonikaCodec16
 	case 0x0C:
 		return ProtoTeltonikaCodec12
+	case 0x0D:
+		return ProtoTeltonikaCodec13
+	case 0x0E:
+		return ProtoTeltonikaCodec14
 	default:
 		return ProtoUnknown
 	}
@@ -512,6 +534,22 @@ func encodeTeltonikaAVLBody(codecID byte, records []Record) ([]byte, error) {
 	body = append(body, codecID, byte(len(records)))
 
 	twoByteIDs := codecID == 0x8E || codecID == 0x10
+	checkID := func(id uint16) error {
+		if !twoByteIDs && id > 255 {
+			return fmt.Errorf("IO ID %d exceeds Codec 8 1-byte limit (255)", id)
+		}
+		return nil
+	}
+	checkCount := func(cnt int, label string) error {
+		maxCnt := 255
+		if codecID == 0x8E {
+			maxCnt = 65535
+		}
+		if cnt < 0 || cnt > maxCnt {
+			return fmt.Errorf("%s count %d exceeds codec 0x%02X limit (%d)", label, cnt, codecID, maxCnt)
+		}
+		return nil
+	}
 	appendID := func(b []byte, id uint16) []byte {
 		if twoByteIDs {
 			return appendUint16(b, id)
@@ -526,6 +564,9 @@ func encodeTeltonikaAVLBody(codecID byte, records []Record) ([]byte, error) {
 	}
 
 	for _, r := range records {
+		if err := checkID(r.EventIOID); err != nil {
+			return nil, fmt.Errorf("event_io_id: %w", err)
+		}
 		var hdr [24]byte
 		binary.BigEndian.PutUint64(hdr[0:8], uint64(r.TimestampMs))
 		hdr[8] = r.Priority
@@ -540,6 +581,16 @@ func encodeTeltonikaAVLBody(codecID byte, records []Record) ([]byte, error) {
 
 		var g1, g2, g4, g8, gx []IOElement
 		for _, el := range r.IO {
+			if err := checkID(el.ID); err != nil {
+				return nil, err
+			}
+			if el.VariableLen || el.BytesHex != "" {
+				if codecID != 0x8E {
+					return nil, fmt.Errorf("NX variable-length IO %d requires Codec 8 Extended", el.ID)
+				}
+				gx = append(gx, el)
+				continue
+			}
 			switch el.Size {
 			case 1:
 				g1 = append(g1, el)
@@ -549,18 +600,26 @@ func encodeTeltonikaAVLBody(codecID byte, records []Record) ([]byte, error) {
 				g4 = append(g4, el)
 			case 8:
 				g8 = append(g8, el)
-			default:
-				if el.BytesHex != "" || el.Size >= 0 {
-					if codecID != 0x8E && el.BytesHex != "" {
-						return nil, fmt.Errorf("NX variable-length IO %d requires Codec 8 Extended", el.ID)
-					}
-					if el.BytesHex != "" {
-						gx = append(gx, el)
-					}
+			case 0:
+				if codecID == 0x8E {
+					gx = append(gx, el)
 				}
 			}
 		}
 		total := len(g1) + len(g2) + len(g4) + len(g8) + len(gx)
+		if err := checkCount(total, "total_io"); err != nil {
+			return nil, err
+		}
+		for _, chk := range []struct {
+			cnt   int
+			label string
+		}{
+			{len(g1), "1B"}, {len(g2), "2B"}, {len(g4), "4B"}, {len(g8), "8B"}, {len(gx), "NX"},
+		} {
+			if err := checkCount(chk.cnt, chk.label); err != nil {
+				return nil, err
+			}
+		}
 		body = appendID(body, r.EventIOID)
 		if codecID == 0x10 {
 			body = append(body, r.GenerationID)

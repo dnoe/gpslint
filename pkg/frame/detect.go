@@ -307,6 +307,23 @@ func Check(raw []byte, hint Protocol) (*CheckReport, error) {
 				Message:  fmt.Sprintf("record[%d] longitude out of [-180, 180]: %s", i, FormatE7(r.GNSS.LonE7)),
 			})
 		}
+		if r.GNSS.HeadingDeg > 360 {
+			rep.OK = false
+			rep.Diagnostics = append(rep.Diagnostics, Diagnostic{
+				Severity: "error",
+				Code:     "ERR_HEADING_RANGE",
+				Message:  fmt.Sprintf("record[%d] heading out of [0, 360]: %d", i, r.GNSS.HeadingDeg),
+			})
+		}
+		// Reject negative timestamps or values beyond RFC 3339 year 9999 (253402300799999 ms).
+		if r.TimestampMs < 0 || r.TimestampMs > 253402300799999 {
+			rep.OK = false
+			rep.Diagnostics = append(rep.Diagnostics, Diagnostic{
+				Severity: "error",
+				Code:     "ERR_TIMESTAMP_RANGE",
+				Message:  fmt.Sprintf("record[%d] timestamp_ms out of valid RFC 3339 range: %d", i, r.TimestampMs),
+			})
+		}
 	}
 
 	return rep, nil

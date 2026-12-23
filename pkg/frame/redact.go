@@ -126,13 +126,20 @@ func Redact(raw []byte, hint Protocol) ([]byte, error) {
 			return encodeMaybeHex(out, isHex), nil
 		}
 		if fr.CodecID == 0x0C && fr.Command != nil {
-			if isTeltonikaUDPLike(out) {
-				redText := []byte("REDACTED")
-				avl := make([]byte, 0, 8+len(redText))
-				avl = append(avl, 0x0C, 0x01, fr.Command.TypeByte)
+			qty := fr.Command.Quantity
+			if qty == 0 {
+				qty = 1
+			}
+			redText := []byte("REDACTED")
+			avl := make([]byte, 0, 2+int(qty)*(5+len(redText))+1)
+			avl = append(avl, 0x0C, qty)
+			for i := 0; i < int(qty); i++ {
+				avl = append(avl, fr.Command.TypeByte)
 				avl = appendUint32(avl, uint32(len(redText)))
 				avl = append(avl, redText...)
-				avl = append(avl, 0x01)
+			}
+			avl = append(avl, qty)
+			if isTeltonikaUDPLike(out) {
 				pktLen := 2 + 1 + 1 + 2 + 15 + len(avl)
 				udpOut := make([]byte, 2+pktLen)
 				binary.BigEndian.PutUint16(udpOut[0:2], uint16(pktLen))
@@ -144,8 +151,7 @@ func Redact(raw []byte, hint Protocol) ([]byte, error) {
 				copy(udpOut[23:], avl)
 				return encodeMaybeHex(udpOut, isHex), nil
 			}
-			rebuilt := BuildTeltonikaCodec12Frame(fr.Command.TypeByte, "REDACTED")
-			return encodeMaybeHex(rebuilt, isHex), nil
+			return encodeMaybeHex(wrapTeltonikaTCP(avl), isHex), nil
 		}
 		if len(fr.Records) == 0 {
 			if isTeltonikaUDPLike(out) {
@@ -205,11 +211,22 @@ func Redact(raw []byte, hint Protocol) ([]byte, error) {
 				switch fr.GT06Proto {
 				case 0x12, 0x22:
 					if len(content) > 18 {
-						lbsEnd := 26
+						lbsBytes := 8
+						var mncFlag byte
+						if fr.GT06Proto == 0x22 && len(content) >= 20 {
+							if binary.BigEndian.Uint16(content[18:20])&0x8000 != 0 {
+								lbsBytes = 9
+								mncFlag = content[18] & 0x80
+							}
+						}
+						lbsEnd := 18 + lbsBytes
 						if lbsEnd > len(content) {
 							lbsEnd = len(content)
 						}
 						clear(content[18:lbsEnd])
+						if mncFlag != 0 {
+							content[18] = mncFlag
+						}
 					}
 				case 0xA0:
 					if len(content) >= 20 {
@@ -244,10 +261,10 @@ func Redact(raw []byte, hint Protocol) ([]byte, error) {
 								statusStart = len(content) - 5
 							}
 						} else {
-							if lbsLen >= 8 && lbsLen <= 20 && (rem == 1+lbsLen+5 || rem == 1+lbsLen+9) {
+							if lbsLen >= 8 && (rem == 1+lbsLen+5 || rem == 1+lbsLen+9) {
 								statusStart = 18 + 1 + lbsLen
 								lbsStart = 19
-							} else if lbsLen >= 9 && lbsLen <= 20 && (rem == lbsLen+5 || rem == lbsLen+9) {
+							} else if lbsLen >= 9 && (rem == lbsLen+5 || rem == lbsLen+9) {
 								statusStart = 18 + lbsLen
 							} else if len(content) >= 20 {
 								mcc := binary.BigEndian.Uint16(content[18:20])

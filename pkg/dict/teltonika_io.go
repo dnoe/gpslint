@@ -1,5 +1,7 @@
 package dict
 
+import "sort"
+
 // TeltonikaIOEntry describes a single Teltonika AVL IO parameter ID.
 type TeltonikaIOEntry struct {
 	ID          uint16 `json:"id"`
@@ -109,6 +111,10 @@ var coreTeltonikaIO = []TeltonikaIOEntry{
 	{ID: 180, Name: "Digital Output 2", Category: "Digital IO", ValueType: "Unsigned", Bytes: "1", Description: "Commanded state of Digital Output 2."},
 	{ID: 181, Name: "GNSS PDOP", Category: "GNSS", ValueType: "Unsigned", Bytes: "2", Scale: "0.1", Description: "GNSS Position Dilution of Precision (value * 10)."},
 	{ID: 182, Name: "GNSS HDOP", Category: "GNSS", ValueType: "Unsigned", Bytes: "2", Scale: "0.1", Description: "GNSS Horizontal Dilution of Precision (value * 10)."},
+	{ID: 195, Name: "Driver 1 Card ID MSB", Category: "Tachograph", ValueType: "Unsigned", Bytes: "8", Description: "Tachograph Driver 1 card identifier (upper 8 bytes)."},
+	{ID: 196, Name: "Driver 1 Card ID LSB", Category: "Tachograph", ValueType: "Unsigned", Bytes: "8", Description: "Tachograph Driver 1 card identifier (lower 8 bytes)."},
+	{ID: 197, Name: "Driver 2 Card ID MSB", Category: "Tachograph", ValueType: "Unsigned", Bytes: "8", Description: "Tachograph Driver 2 card identifier (upper 8 bytes)."},
+	{ID: 198, Name: "Driver 2 Card ID LSB", Category: "Tachograph", ValueType: "Unsigned", Bytes: "8", Description: "Tachograph Driver 2 card identifier (lower 8 bytes)."},
 	{ID: 199, Name: "Trip Odometer", Category: "Odometer", ValueType: "Unsigned", Bytes: "4", Unit: "m", Description: "Distance traveled since trip start / ignition on."},
 	{ID: 200, Name: "Sleep Mode", Category: "System", ValueType: "Unsigned", Bytes: "1", Description: "0=No Sleep, 1=GPS Sleep, 2=Deep Sleep, 3=Online Deep Sleep, 4=Ultra Sleep."},
 	{ID: 201, Name: "LLS 1 Fuel Level", Category: "Fuel Sensors", ValueType: "Unsigned", Bytes: "2", Description: "RS-232/485 Fuel Level Sensor 1 reading."},
@@ -118,6 +124,10 @@ var coreTeltonikaIO = []TeltonikaIOEntry{
 	{ID: 205, Name: "GSM Cell ID", Category: "Modem", ValueType: "Unsigned", Bytes: "2", Description: "Serving cellular base station Cell ID."},
 	{ID: 206, Name: "GSM Area Code (LAC)", Category: "Modem", ValueType: "Unsigned", Bytes: "2", Description: "Serving cellular Location Area Code."},
 	{ID: 207, Name: "RFID", Category: "Driver ID", ValueType: "Unsigned", Bytes: "8", Description: "1-Wire / Wiegand RFID driver badge ID."},
+	{ID: 218, Name: "IMSI", Category: "Modem", ValueType: "Unsigned", Bytes: "8", Description: "SIM card International Mobile Subscriber Identity (IMSI)."},
+	{ID: 219, Name: "CCID Part 1", Category: "Modem", ValueType: "Unsigned", Bytes: "8", Description: "SIM ICCID part 1 (upper bytes)."},
+	{ID: 220, Name: "CCID Part 2", Category: "Modem", ValueType: "Unsigned", Bytes: "8", Description: "SIM ICCID part 2 (middle bytes)."},
+	{ID: 221, Name: "CCID Part 3", Category: "Modem", ValueType: "Unsigned", Bytes: "8", Description: "SIM ICCID part 3 (lower bytes)."},
 	{ID: 235, Name: "Oil Level", Category: "CAN / OBD", ValueType: "Unsigned", Bytes: "1", Description: "Engine oil level status indicator."},
 	{ID: 236, Name: "Axis Events", Category: "Accelerometer", ValueType: "Unsigned", Bytes: "1", Description: "Accelerometer wakeup/motion event flag."},
 	{ID: 237, Name: "Network Type", Category: "Modem", ValueType: "Unsigned", Bytes: "1", Description: "Serving cellular network generation (0=3G, 1=2G, 2=4G/LTE)."},
@@ -149,6 +159,7 @@ var coreTeltonikaIO = []TeltonikaIOEntry{
 	{ID: 279, Name: "BLE Fuel Level #4", Category: "BLE Sensors", ValueType: "Unsigned", Bytes: "2", Description: "Wireless BLE / LLS fuel sensor #4 raw fuel level."},
 	{ID: 280, Name: "BLE Fuel Frequency #4", Category: "BLE Sensors", ValueType: "Unsigned", Bytes: "2", Description: "Wireless BLE fuel sensor #4 frequency reading."},
 	{ID: 281, Name: "BLE Fuel Temperature #4", Category: "BLE Sensors", ValueType: "Signed", Bytes: "2", Unit: "C", Description: "Wireless BLE fuel sensor #4 temperature."},
+	{ID: 282, Name: "Fault Codes", Category: "CAN / OBD", ValueType: "Bytes", Bytes: "NX", Description: "Active OBD-II / J1939 Diagnostic Trouble Codes (DTC) variable-length payload."},
 	{ID: 331, Name: "BLE 1 Custom 1", Category: "BLE Sensors", ValueType: "Bytes", Bytes: "NX", Description: "BLE sensor #1 / EYE custom payload slot 1."},
 	{ID: 332, Name: "BLE 2 Custom 1", Category: "BLE Sensors", ValueType: "Bytes", Bytes: "NX", Description: "BLE sensor #2 / EYE custom payload slot 1."},
 	{ID: 333, Name: "BLE 3 Custom 1", Category: "BLE Sensors", ValueType: "Bytes", Bytes: "NX", Description: "BLE sensor #3 / EYE custom payload slot 1."},
@@ -162,6 +173,31 @@ var coreTeltonikaIO = []TeltonikaIOEntry{
 	{ID: 391, Name: "OBD OEM Remaining Distance", Category: "CAN / OBD", ValueType: "Unsigned", Bytes: "2", Unit: "km", Description: "Estimated remaining range reported by OEM ECU."},
 	{ID: 449, Name: "Ignition On Counter", Category: "Ignition & Motion", ValueType: "Unsigned", Bytes: "4", Unit: "s", Description: "Cumulative engine/ignition runtime seconds."},
 	{ID: 636, Name: "UMTS/LTE Cell ID", Category: "Modem", ValueType: "Unsigned", Bytes: "4", Description: "Extended 32-bit 4G LTE E-UTRAN Cell Identifier."},
+	{ID: 10800, Name: "EYE Temperature #1", Category: "BLE Sensors", ValueType: "Signed", Bytes: "2", Unit: "C", Scale: "0.01", Description: "Teltonika EYE Sensor #1 temperature (C * 100)."},
+	{ID: 10801, Name: "EYE Temperature #2", Category: "BLE Sensors", ValueType: "Signed", Bytes: "2", Unit: "C", Scale: "0.01", Description: "Teltonika EYE Sensor #2 temperature (C * 100)."},
+	{ID: 10802, Name: "EYE Temperature #3", Category: "BLE Sensors", ValueType: "Signed", Bytes: "2", Unit: "C", Scale: "0.01", Description: "Teltonika EYE Sensor #3 temperature (C * 100)."},
+	{ID: 10803, Name: "EYE Temperature #4", Category: "BLE Sensors", ValueType: "Signed", Bytes: "2", Unit: "C", Scale: "0.01", Description: "Teltonika EYE Sensor #4 temperature (C * 100)."},
+	{ID: 10808, Name: "EYE Humidity #1", Category: "BLE Sensors", ValueType: "Unsigned", Bytes: "1", Unit: "%", Description: "Teltonika EYE Sensor #1 relative humidity (%)."},
+	{ID: 10809, Name: "EYE Humidity #2", Category: "BLE Sensors", ValueType: "Unsigned", Bytes: "1", Unit: "%", Description: "Teltonika EYE Sensor #2 relative humidity (%)."},
+	{ID: 10810, Name: "EYE Humidity #3", Category: "BLE Sensors", ValueType: "Unsigned", Bytes: "1", Unit: "%", Description: "Teltonika EYE Sensor #3 relative humidity (%)."},
+	{ID: 10811, Name: "EYE Humidity #4", Category: "BLE Sensors", ValueType: "Unsigned", Bytes: "1", Unit: "%", Description: "Teltonika EYE Sensor #4 relative humidity (%)."},
+	{ID: 10816, Name: "EYE Pitch #1", Category: "BLE Sensors", ValueType: "Signed", Bytes: "1", Unit: "deg", Description: "Teltonika EYE Sensor #1 pitch angle in degrees."},
+	{ID: 10817, Name: "EYE Pitch #2", Category: "BLE Sensors", ValueType: "Signed", Bytes: "1", Unit: "deg", Description: "Teltonika EYE Sensor #2 pitch angle in degrees."},
+	{ID: 10818, Name: "EYE Pitch #3", Category: "BLE Sensors", ValueType: "Signed", Bytes: "1", Unit: "deg", Description: "Teltonika EYE Sensor #3 pitch angle in degrees."},
+	{ID: 10819, Name: "EYE Pitch #4", Category: "BLE Sensors", ValueType: "Signed", Bytes: "1", Unit: "deg", Description: "Teltonika EYE Sensor #4 pitch angle in degrees."},
+	{ID: 10820, Name: "EYE Roll #1", Category: "BLE Sensors", ValueType: "Signed", Bytes: "2", Unit: "deg", Description: "Teltonika EYE Sensor #1 roll angle in degrees."},
+	{ID: 10821, Name: "EYE Roll #2", Category: "BLE Sensors", ValueType: "Signed", Bytes: "2", Unit: "deg", Description: "Teltonika EYE Sensor #2 roll angle in degrees."},
+	{ID: 10822, Name: "EYE Roll #3", Category: "BLE Sensors", ValueType: "Signed", Bytes: "2", Unit: "deg", Description: "Teltonika EYE Sensor #3 roll angle in degrees."},
+	{ID: 10823, Name: "EYE Roll #4", Category: "BLE Sensors", ValueType: "Signed", Bytes: "2", Unit: "deg", Description: "Teltonika EYE Sensor #4 roll angle in degrees."},
+	{ID: 10828, Name: "EYE Battery Voltage #1", Category: "BLE Sensors", ValueType: "Unsigned", Bytes: "2", Unit: "mV", Description: "Teltonika EYE Sensor #1 battery voltage in millivolts."},
+	{ID: 10829, Name: "EYE Battery Voltage #2", Category: "BLE Sensors", ValueType: "Unsigned", Bytes: "2", Unit: "mV", Description: "Teltonika EYE Sensor #2 battery voltage in millivolts."},
+	{ID: 10830, Name: "EYE Battery Voltage #3", Category: "BLE Sensors", ValueType: "Unsigned", Bytes: "2", Unit: "mV", Description: "Teltonika EYE Sensor #3 battery voltage in millivolts."},
+	{ID: 10831, Name: "EYE Battery Voltage #4", Category: "BLE Sensors", ValueType: "Unsigned", Bytes: "2", Unit: "mV", Description: "Teltonika EYE Sensor #4 battery voltage in millivolts."},
+	{ID: 10832, Name: "EYE Movement #1", Category: "BLE Sensors", ValueType: "Unsigned", Bytes: "2", Description: "Teltonika EYE Sensor #1 movement state and counter."},
+	{ID: 10833, Name: "EYE Movement #2", Category: "BLE Sensors", ValueType: "Unsigned", Bytes: "2", Description: "Teltonika EYE Sensor #2 movement state and counter."},
+	{ID: 10834, Name: "EYE Movement #3", Category: "BLE Sensors", ValueType: "Unsigned", Bytes: "2", Description: "Teltonika EYE Sensor #3 movement state and counter."},
+	{ID: 10835, Name: "EYE Movement #4", Category: "BLE Sensors", ValueType: "Unsigned", Bytes: "2", Description: "Teltonika EYE Sensor #4 movement state and counter."},
+	{ID: 11317, Name: "BLE Driver Name", Category: "Driver ID", ValueType: "Bytes", Bytes: "NX", Description: "Driver name reported by paired BLE beacon/card (NX)."},
 }
 
 var (
@@ -193,25 +229,17 @@ func init() {
 		}
 	}
 
-	// Official Teltonika FMB/FMC blocks for LVCAN/FMS, Manual Geofence Zones 01..50,
-	// EYE BLE extended magnet/angle channels, Tachograph DDD, and OEM CAN slots.
-	addRange(91, 99, "LVCAN Control State", "CAN / OBD", "Unsigned", "4", "", "LVCAN200 / ALL-CAN300 door, indicator, CNG, and chassis state flags.")
-	addRange(108, 112, "LVCAN EV & Runtime Parameter", "CAN / OBD", "Unsigned", "4", "", "LVCAN electric-vehicle SoC, charging state, and service interval signal.")
-	addRange(116, 154, "FMS / J1939 Heavy-Duty Signal", "CAN / J1939", "Unsigned", "4", "", "Heavy-truck FMS/J1939 axle weights, engine hours, cruise control, retarder, and fuel rate.")
+	// Official Teltonika Manual Geofence Zones 01..20 (IDs 155..174).
 	addRange(155, 174, "Manual Geofence Zone", "Geofence", "Unsigned", "1", "", "Manual Geofence zone 01..20 event state (0=left, 1=entered, 2=overspeed end, 3=overspeed start).")
-	addRange(176, 178, "Extended Geofence / CAN Alert", "Geofence", "Unsigned", "1", "", "Configurable zone state and CAN fault warning flag.")
-	addRange(183, 198, "Manual Geofence Zone (Ext)", "Geofence", "Unsigned", "1", "", "Extended Manual Geofence zone entry/exit/overspeed state (Zones 21..36).")
-	addRange(210, 234, "LLS / FMS Extended Slot", "CAN / J1939", "Unsigned", "4", "", "Extended LLS fuel sensor, trailer door, seat-belt, and axle load slot.")
-	addRange(282, 330, "EYE BLE Magnet / Angle / RSSI", "BLE Sensors", "Unsigned", "2", "", "Teltonika EYE Sensor magnet count, movement angle, pitch/roll, and RSSI channel.")
-	addRange(335, 379, "Geofence & LVCAN OEM Slot", "Geofence", "Unsigned", "1", "", "Manual Geofence zones 37..50 and configurable OEM zone status.")
-	addRange(392, 448, "Tachograph & EV Compliance", "Tachograph", "Unsigned", "4", "", "DDD tachograph driver card, working state, driving time, EV SOH, and reefer setpoint.")
-	addRange(450, 520, "Extended CAN / J1939 PGN Slot", "CAN / J1939", "Unsigned", "4", "", "Extended heavy-duty CAN / J1939 and trailer telematics parameter slot.")
 
-	teltonikaIOList = make([]TeltonikaIOEntry, 0, len(teltonikaIOMap))
-	for id := uint16(0); id <= 1024; id++ {
-		if e, ok := teltonikaIOMap[id]; ok {
-			teltonikaIOList = append(teltonikaIOList, e)
-		}
+	ids := make([]int, 0, len(teltonikaIOMap))
+	for id := range teltonikaIOMap {
+		ids = append(ids, int(id))
+	}
+	sort.Ints(ids)
+	teltonikaIOList = make([]TeltonikaIOEntry, 0, len(ids))
+	for _, id := range ids {
+		teltonikaIOList = append(teltonikaIOList, teltonikaIOMap[uint16(id)])
 	}
 }
 

@@ -27,7 +27,7 @@ var queclinkReports = []Entry{
 	{Category: "Queclink @Track", Code: "GTBTC", Name: "Battery Charging Started", Description: "Internal backup battery charging started."},
 	{Category: "Queclink @Track", Code: "GTSTC", Name: "Battery Charging Stopped", Description: "Internal backup battery charging stopped."},
 	{Category: "Queclink @Track", Code: "GTERI", Name: "External / BLE / 1-Wire Report", Description: "Extended sensor mask reporting UART, CAN, 1-Wire Dallas, or BLE beacon payloads."},
-	{Category: "Queclink @Track", Code: "GTHBD", Name: "Heartbeat", Description: "Keepalive heartbeat packet expecting +SACK:GTHBD,,<count>$."},
+	{Category: "Queclink @Track", Code: "GTHBD", Name: "Heartbeat", Description: "Keepalive heartbeat packet expecting +SACK:GTHBD,<proto_ver>,<count>$."},
 }
 
 var gt06Protocols = []Entry{

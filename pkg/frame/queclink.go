@@ -98,10 +98,14 @@ func DecodeQueclink(raw []byte) (*Frame, error) {
 		return fr, nil
 	}
 	if strings.HasPrefix(fields[0], "+ACK:GT") {
+		redFields := append([]string(nil), fields...)
+		if len(redFields) > 3 && strings.TrimSpace(redFields[3]) != "" {
+			redFields[3] = "REDACTED"
+		}
 		fr.Command = &CommandFrame{
 			Direction: "response",
 			Quantity:  1,
-			Text:      s,
+			Text:      strings.Join(redFields, ",") + "$",
 		}
 		return fr, nil
 	}
@@ -221,12 +225,25 @@ func extractQueclinkRecords(reportType string, fields []string) []Record {
 	sendTime := parseQueclinkSendTime(fields)
 	mileageIdx := -1
 
-	// Structured multi-point GTFRI / GTERI parsing using Number (fields[7]) + deterministic point stride (12 or 11).
+	// Structured multi-point GTFRI / GTERI parsing using Number + deterministic point stride (12 or 11).
+	// GV-series GTERI inserts an 8-hex ERI mask at fields[4] (Number at fields[8]);
+	// GL-series GTFRI omits ExtPowerVoltage (Number at fields[6]).
 	if (reportType == "GTFRI" || reportType == "GTERI") && len(fields) >= 20 {
-		if numPts, err := strconv.Atoi(strings.TrimSpace(fields[7])); err == nil && numPts >= 1 && numPts <= 64 {
+		numIdx := 7
+		if reportType == "GTERI" && len(fields) > 8 && len(strings.TrimSpace(fields[4])) == 8 && isHexShort(strings.TrimSpace(fields[4])) {
+			numIdx = 8
+		} else if reportType == "GTFRI" {
+			if _, err := strconv.Atoi(strings.TrimSpace(fields[7])); err != nil {
+				if _, err6 := strconv.Atoi(strings.TrimSpace(fields[6])); err6 == nil {
+					numIdx = 6
+				}
+			}
+		}
+		ptBase := numIdx + 1
+		if numPts, err := strconv.Atoi(strings.TrimSpace(fields[numIdx])); err == nil && numPts >= 1 && numPts <= 64 {
 			chosenStride := 0
 			for _, stride := range []int{12, 11} {
-				endOff := 8 + numPts*stride
+				endOff := ptBase + numPts*stride
 				if endOff > len(fields)-4 {
 					continue
 				}
@@ -234,14 +251,14 @@ func extractQueclinkRecords(reportType string, fields []string) []Record {
 					if len(fields)-endOff < 6 {
 						continue
 					}
-					reserved := strings.TrimSpace(fields[19])
+					reserved := strings.TrimSpace(fields[ptBase+11])
 					if reserved != "" && !isHexShort(reserved) {
 						continue
 					}
 				}
 				allMatch := true
 				for p := 0; p < numPts; p++ {
-					ptStart := 8 + p*stride
+					ptStart := ptBase + p*stride
 					if _, _, _, ok := isQueclinkGNSSTupleAt(fields, ptStart+6); ok {
 						continue
 					}
@@ -258,7 +275,7 @@ func extractQueclinkRecords(reportType string, fields []string) []Record {
 			}
 			if chosenStride > 0 {
 				for p := 0; p < numPts; p++ {
-					ptStart := 8 + p*chosenStride
+					ptStart := ptBase + p*chosenStride
 					if latE7, lonE7, ts, ok := isQueclinkGNSSTupleAt(fields, ptStart+6); ok {
 						records = append(records, buildQueclinkGNSSRecord(fields, ptStart+6, latE7, lonE7, ts))
 					} else {
@@ -269,7 +286,7 @@ func extractQueclinkRecords(reportType string, fields []string) []Record {
 						})
 					}
 				}
-				mileageIdx = 8 + numPts*chosenStride
+				mileageIdx = ptBase + numPts*chosenStride
 			}
 		}
 	}
@@ -301,8 +318,25 @@ func extractQueclinkRecords(reportType string, fields []string) []Record {
 	var ios []IOElement
 	var events []string
 	if (reportType == "GTFRI" || reportType == "GTERI") && len(fields) >= 20 {
-		if bat, err := strconv.ParseUint(strings.TrimSpace(fields[len(fields)-4]), 10, 64); err == nil && bat <= 100 {
-			ios = append(ios, IOElement{ID: 113, Size: 1, UintVal: bat, IntVal: int64(bat)})
+		statusIdx := len(fields) - 3
+		batIdx := len(fields) - 4
+		if reportType == "GTERI" && len(strings.TrimSpace(fields[statusIdx])) != 6 {
+			// GTERI can append peripheral fields (1-Wire/CAN/BLE) after status before Send Time.
+			statusIdx = -1
+			batIdx = -1
+			for i := len(fields) - 3; i > mileageIdx && i >= 10; i-- {
+				cand := strings.TrimSpace(fields[i])
+				if len(cand) == 6 && isHexShort(cand) {
+					statusIdx = i
+					batIdx = i - 1
+					break
+				}
+			}
+		}
+		if batIdx >= 0 && batIdx < len(fields) {
+			if bat, err := strconv.ParseUint(strings.TrimSpace(fields[batIdx]), 10, 64); err == nil && bat <= 100 {
+				ios = append(ios, IOElement{ID: 113, Size: 1, UintVal: bat, IntVal: int64(bat)})
+			}
 		}
 		if mileageIdx > 0 && mileageIdx < len(fields)-4 {
 			cand := strings.TrimSpace(fields[mileageIdx])
@@ -313,7 +347,10 @@ func extractQueclinkRecords(reportType string, fields []string) []Record {
 				}
 			}
 		}
-		statusHex := strings.TrimSpace(fields[len(fields)-3])
+		statusHex := ""
+		if statusIdx >= 0 && statusIdx < len(fields) {
+			statusHex = strings.TrimSpace(fields[statusIdx])
+		}
 		if len(statusHex) == 6 {
 			if statusVal, err := strconv.ParseUint(statusHex, 16, 32); err == nil {
 				state := uint8(statusVal >> 16)

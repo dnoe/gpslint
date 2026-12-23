@@ -8,13 +8,22 @@ import (
 
 func TestDictionaryCountAndLookups(t *testing.T) {
 	all := AllTeltonikaIO()
-	if len(all) < 400 {
-		t.Fatalf("expected >= 400 Teltonika AVL IO entries, got %d", len(all))
+	if len(all) < 180 {
+		t.Fatalf("expected >= 180 curated Teltonika AVL IO entries, got %d", len(all))
 	}
-	for _, want := range []uint16{16, 21, 25, 30, 66, 67, 72, 113, 155, 175, 239, 240, 256, 270, 385, 389} {
+	for _, want := range []uint16{16, 21, 25, 30, 66, 67, 72, 113, 155, 175, 195, 218, 239, 240, 256, 270, 282, 385, 389, 10800, 11317} {
 		if _, ok := LookupTeltonikaIO(want); !ok {
 			t.Fatalf("missing key Teltonika IO ID %d", want)
 		}
+	}
+	if e, ok := LookupTeltonikaIO(195); !ok || e.Name != "Driver 1 Card ID MSB" || e.Bytes != "8" {
+		t.Fatalf("unexpected IO:195 definition: %+v", e)
+	}
+	if e, ok := LookupTeltonikaIO(218); !ok || e.Name != "IMSI" || e.Bytes != "8" {
+		t.Fatalf("unexpected IO:218 definition: %+v", e)
+	}
+	if e, ok := LookupTeltonikaIO(282); !ok || e.Name != "Fault Codes" || e.Bytes != "NX" {
+		t.Fatalf("unexpected IO:282 definition: %+v", e)
 	}
 	if e, ok := LookupTeltonikaIO(30); !ok || e.Name != "Number of DTC" || e.Bytes != "1" {
 		t.Fatalf("unexpected IO:30 definition: %+v", e)

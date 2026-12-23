@@ -223,21 +223,60 @@ func cmdDecode(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if err := fs.Parse(reorderFlags(args, map[string]bool{"proto": true})); err != nil {
 		return 2
 	}
-	raw, err := readArgOrFile(fs.Args(), stdin)
+	posArgs := fs.Args()
+	if len(posArgs) <= 1 {
+		return decodeOne(posArgs, stdin, stdout, stderr, frame.Protocol(*protoFlag), *jsonOut)
+	}
+	// If all args are short hex byte tokens and none exist on disk, join them as one inline packet.
+	if allInlineHexTokens(posArgs) {
+		return decodeOne([]string{strings.Join(posArgs, "")}, stdin, stdout, stderr, frame.Protocol(*protoFlag), *jsonOut)
+	}
+	exitCode := 0
+	for _, arg := range posArgs {
+		rc := decodeOne([]string{arg}, stdin, stdout, stderr, frame.Protocol(*protoFlag), *jsonOut)
+		if rc > exitCode {
+			exitCode = rc
+		}
+	}
+	return exitCode
+}
+
+func allInlineHexTokens(args []string) bool {
+	for _, a := range args {
+		if len(a) == 0 || len(a) > 8 || looksLikeFilePath(a) {
+			return false
+		}
+		if _, err := os.Stat(a); err == nil {
+			return false
+		}
+		for i := 0; i < len(a); i++ {
+			c := a[i]
+			if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+				return false
+			}
+		}
+	}
+	return len(args) > 1
+}
+
+func decodeOne(args []string, stdin io.Reader, stdout, stderr io.Writer, hint frame.Protocol, jsonOut bool) int {
+	raw, err := readArgOrFile(args, stdin)
 	if err != nil {
 		fmt.Fprintf(stderr, "read error: %v\n", err)
 		return 2
 	}
-	fr, err := frame.DecodeInput(raw, frame.Protocol(*protoFlag))
+	fr, err := frame.DecodeInput(raw, hint)
 	if err != nil {
 		fmt.Fprintf(stderr, "decode error: %v\n", err)
 		return 1
 	}
-	if *jsonOut {
+	rep, _ := frame.Check(raw, hint)
+	ok := fr.CRCOK && (rep == nil || rep.OK)
+	if jsonOut {
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
 		_ = enc.Encode(fr)
-		if !fr.CRCOK {
+		if !ok {
 			return 1
 		}
 		return 0
@@ -262,7 +301,7 @@ func cmdDecode(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stdout, "    io[%d] %-24s = %s\n", io.ID, name, val)
 		}
 	}
-	if !fr.CRCOK {
+	if !ok {
 		return 1
 	}
 	return 0
@@ -276,17 +315,39 @@ func cmdCheck(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if err := fs.Parse(reorderFlags(args, map[string]bool{"proto": true})); err != nil {
 		return 2
 	}
-	raw, err := readArgOrFile(fs.Args(), stdin)
+	posArgs := fs.Args()
+	if len(posArgs) <= 1 {
+		return checkOne(posArgs, stdin, stdout, stderr, frame.Protocol(*protoFlag), *jsonOut, "")
+	}
+	if allInlineHexTokens(posArgs) {
+		return checkOne([]string{strings.Join(posArgs, "")}, stdin, stdout, stderr, frame.Protocol(*protoFlag), *jsonOut, "")
+	}
+	exitCode := 0
+	for _, arg := range posArgs {
+		rc := checkOne([]string{arg}, stdin, stdout, stderr, frame.Protocol(*protoFlag), *jsonOut, arg)
+		if rc > exitCode {
+			exitCode = rc
+		}
+	}
+	return exitCode
+}
+
+func checkOne(args []string, stdin io.Reader, stdout, stderr io.Writer, hint frame.Protocol, jsonOut bool, label string) int {
+	raw, err := readArgOrFile(args, stdin)
 	if err != nil {
-		fmt.Fprintf(stderr, "read error: %v\n", err)
+		if label != "" {
+			fmt.Fprintf(stderr, "%s: read error: %v\n", label, err)
+		} else {
+			fmt.Fprintf(stderr, "read error: %v\n", err)
+		}
 		return 2
 	}
-	rep, err := frame.Check(raw, frame.Protocol(*protoFlag))
+	rep, err := frame.Check(raw, hint)
 	if err != nil {
 		fmt.Fprintf(stderr, "check error: %v\n", err)
 		return 2
 	}
-	if *jsonOut {
+	if jsonOut {
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
 		_ = enc.Encode(rep)
@@ -295,8 +356,12 @@ func cmdCheck(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if !rep.OK {
 			status = "FAIL"
 		}
-		fmt.Fprintf(stdout, "%s  proto=%s  bytes=%d  records=%d  crc_ok=%v  ack=%s\n",
-			status, rep.Protocol, rep.ByteLen, rep.RecordCount, rep.CRCOK, firstNonEmpty(rep.AckASCII, rep.AckHex))
+		prefix := ""
+		if label != "" {
+			prefix = label + ": "
+		}
+		fmt.Fprintf(stdout, "%s%s  proto=%s  bytes=%d  records=%d  crc_ok=%v  ack=%s\n",
+			prefix, status, rep.Protocol, rep.ByteLen, rep.RecordCount, rep.CRCOK, firstNonEmpty(rep.AckASCII, rep.AckHex))
 		for _, d := range rep.Diagnostics {
 			fmt.Fprintf(stdout, "  [%s] %s: %s\n", strings.ToUpper(d.Severity), d.Code, d.Message)
 		}
@@ -347,6 +412,10 @@ func cmdRedact(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if err := fs.Parse(reorderFlags(args, map[string]bool{"proto": true, "o": true})); err != nil {
 		return 2
 	}
+	if len(fs.Args()) > 1 {
+		fmt.Fprintf(stderr, "redact accepts at most 1 input argument, got %d\n", len(fs.Args()))
+		return 2
+	}
 	raw, err := readArgOrFile(fs.Args(), stdin)
 	if err != nil {
 		fmt.Fprintf(stderr, "read error: %v\n", err)
@@ -361,7 +430,7 @@ func cmdRedact(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if isPrintableASCII(redacted) {
 			_, _ = stdout.Write(append(redacted, '\n'))
 		} else {
-			_, _ = stdout.Write(redacted)
+			_, _ = stdout.Write([]byte(strings.ToUpper(hex.EncodeToString(redacted)) + "\n"))
 		}
 		return 0
 	}
@@ -593,7 +662,14 @@ func cmdReplay(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		for i := 0; i < *count; i++ {
-			pkt := buildCalAmpEventReplayPacket(bcd, uint16(i+1), time.Now().UTC(), 374219983+int64(i)*1200, -1220840000+int64(i)*1500)
+			seq := uint16(i + 1)
+			pkt := buildCalAmpEventReplayPacket(bcd, seq, time.Now().UTC(), 374219983+int64(i)*1200, -1220840000+int64(i)*1500)
+			if !*udp {
+				framed := make([]byte, 2+len(pkt))
+				binary.BigEndian.PutUint16(framed[0:2], uint16(len(pkt)))
+				copy(framed[2:], pkt)
+				pkt = framed
+			}
 			_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
 			if _, err := conn.Write(pkt); err != nil {
 				fmt.Fprintf(stderr, "calamp write %d: %v\n", i, err)
@@ -605,7 +681,13 @@ func cmdReplay(args []string, stdout, stderr io.Writer) int {
 				fmt.Fprintf(stderr, "calamp ack read %d: %v\n", i, err)
 				return 2
 			}
-			fmt.Fprintf(stdout, "packet=%d proto=calamp_lmdirect ack=%X\n", i+1, buf[:n])
+			ackRaw := buf[:n]
+			ackFr, aerr := frame.DecodeWire(ackRaw, frame.ProtoCalAmp)
+			if aerr != nil || ackFr.ReportType != "LMDirect_Type1" || ackFr.SerialNumber != seq {
+				fmt.Fprintf(stderr, "invalid calamp ack for seq=%d: %X (err=%v)\n", seq, ackRaw, aerr)
+				return 1
+			}
+			fmt.Fprintf(stdout, "packet=%d proto=calamp_lmdirect ack=%X\n", i+1, ackRaw)
 		}
 		return 0
 	}
@@ -699,13 +781,36 @@ func cmdParseAPI(args []string, stdin io.Reader, stdout, stderr io.Writer, clien
 	if err := fs.Parse(reorderFlags(args, map[string]bool{"base-url": true, "proto": true, "format": true})); err != nil {
 		return 2
 	}
+	if len(fs.Args()) > 1 {
+		fmt.Fprintf(stderr, "parse accepts at most 1 input argument, got %d\n", len(fs.Args()))
+		return 2
+	}
 	raw, err := readArgOrFile(fs.Args(), stdin)
 	if err != nil {
 		fmt.Fprintf(stderr, "read error: %v\n", err)
 		return 2
 	}
 	if !*useAPI {
+		if strings.ToLower(strings.TrimSpace(*format)) != "canonical" {
+			fmt.Fprintf(stderr, "--format=%s requires --api\n", *format)
+			return 2
+		}
 		return cmdDecode([]string{"--proto=" + *proto, "--json"}, bytes.NewReader(raw), stdout, stderr)
+	}
+	parsedBase, uerr := url.Parse(strings.TrimSpace(*apiBase))
+	if uerr != nil || parsedBase.Host == "" {
+		fmt.Fprintf(stderr, "invalid --base-url %q\n", *apiBase)
+		return 2
+	}
+	if strings.EqualFold(parsedBase.Scheme, "http") {
+		h := parsedBase.Hostname()
+		if h != "localhost" && h != "127.0.0.1" && h != "::1" {
+			fmt.Fprintf(stderr, "refusing to send API key over cleartext http:// to non-loopback host %q\n", h)
+			return 2
+		}
+	} else if !strings.EqualFold(parsedBase.Scheme, "https") {
+		fmt.Fprintf(stderr, "unsupported --base-url scheme %q\n", parsedBase.Scheme)
+		return 2
 	}
 	apiKey := envFirst("GPSHOOK_API_KEY", "GPSLINT_API_KEY", "")
 	if apiKey == "" {
@@ -745,13 +850,17 @@ func cmdParseAPI(args []string, stdin io.Reader, stdout, stderr io.Writer, clien
 	return 0
 }
 
-func cmdMCP(stdin io.Reader, stdout, _ io.Writer, _ *http.Client) int {
+func cmdMCP(stdin io.Reader, stdout, stderr io.Writer, _ *http.Client) int {
 	scanner := bufio.NewScanner(stdin)
 	scanner.Buffer(make([]byte, 0, 64*1024), 4<<20)
 	enc := json.NewEncoder(stdout)
 	for scanner.Scan() {
 		line := bytes.TrimSpace(scanner.Bytes())
 		if len(line) == 0 {
+			continue
+		}
+		if line[0] == '[' {
+			_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": nil, "error": map[string]any{"code": -32600, "message": "invalid request: batch arrays not supported"}})
 			continue
 		}
 		var req struct {
@@ -764,7 +873,21 @@ func cmdMCP(stdin io.Reader, stdout, _ io.Writer, _ *http.Client) int {
 			_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": nil, "error": map[string]any{"code": -32700, "message": "parse error"}})
 			continue
 		}
+		if req.JSONRPC != "2.0" || strings.TrimSpace(req.Method) == "" {
+			var errID any
+			if req.ID != nil && string(bytes.TrimSpace(*req.ID)) != "null" {
+				errID = req.ID
+			}
+			_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": errID, "error": map[string]any{"code": -32600, "message": "invalid request"}})
+			continue
+		}
+		// Notification (id omitted).
 		if req.ID == nil {
+			continue
+		}
+		rawID := bytes.TrimSpace(*req.ID)
+		if len(rawID) == 0 || bytes.Equal(rawID, []byte("null")) || (rawID[0] != '"' && (rawID[0] < '0' || rawID[0] > '9') && rawID[0] != '-') {
+			_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": nil, "error": map[string]any{"code": -32600, "message": "invalid request: invalid id"}})
 			continue
 		}
 		resp := map[string]any{"jsonrpc": "2.0", "id": req.ID}
@@ -776,6 +899,8 @@ func cmdMCP(stdin io.Reader, stdout, _ io.Writer, _ *http.Client) int {
 				"serverInfo":      map[string]string{"name": "gpslint", "version": v},
 				"capabilities":    map[string]any{"tools": map[string]any{}},
 			}
+		case "ping":
+			resp["result"] = map[string]any{}
 		case "tools/list":
 			resp["result"] = map[string]any{
 				"tools": []map[string]any{
@@ -806,23 +931,73 @@ func cmdMCP(stdin io.Reader, stdout, _ io.Writer, _ *http.Client) int {
 		}
 		_ = enc.Encode(resp)
 	}
+	if err := scanner.Err(); err != nil {
+		fmt.Fprintf(stderr, "mcp scanner error: %v\n", err)
+		return 1
+	}
 	return 0
 }
 
 func handleMCPTool(name string, args map[string]any) (any, error) {
-	str := func(k string) string {
-		v, _ := args[k].(string)
-		return v
+	reqStr := func(k string) (string, error) {
+		raw, ok := args[k]
+		if !ok {
+			return "", fmt.Errorf("missing required string argument %q", k)
+		}
+		v, ok := raw.(string)
+		if !ok {
+			return "", fmt.Errorf("argument %q must be a string", k)
+		}
+		return v, nil
+	}
+	optStr := func(k string) (string, error) {
+		raw, ok := args[k]
+		if !ok || raw == nil {
+			return "", nil
+		}
+		v, ok := raw.(string)
+		if !ok {
+			return "", fmt.Errorf("argument %q must be a string", k)
+		}
+		return v, nil
 	}
 	switch name {
 	case "gpslint_decode":
-		return frame.DecodeInput([]byte(str("packet")), frame.Protocol(str("proto")))
+		pkt, err := reqStr("packet")
+		if err != nil {
+			return nil, err
+		}
+		proto, err := optStr("proto")
+		if err != nil {
+			return nil, err
+		}
+		return frame.DecodeInput([]byte(pkt), frame.Protocol(proto))
 	case "gpslint_check":
-		return frame.Check([]byte(str("packet")), frame.Protocol(str("proto")))
+		pkt, err := reqStr("packet")
+		if err != nil {
+			return nil, err
+		}
+		proto, err := optStr("proto")
+		if err != nil {
+			return nil, err
+		}
+		return frame.Check([]byte(pkt), frame.Protocol(proto))
 	case "gpslint_explain":
-		return dict.Explain(str("query")), nil
+		q, err := reqStr("query")
+		if err != nil {
+			return nil, err
+		}
+		return dict.Explain(q), nil
 	case "gpslint_redact":
-		b, err := frame.Redact([]byte(str("packet")), frame.Protocol(str("proto")))
+		pkt, err := reqStr("packet")
+		if err != nil {
+			return nil, err
+		}
+		proto, err := optStr("proto")
+		if err != nil {
+			return nil, err
+		}
+		b, err := frame.Redact([]byte(pkt), frame.Protocol(proto))
 		if err != nil {
 			return nil, err
 		}

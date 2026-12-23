@@ -15,6 +15,8 @@ const (
 	ProtoTeltonikaCodec8E Protocol = "teltonika_codec8e"
 	ProtoTeltonikaCodec16 Protocol = "teltonika_codec16"
 	ProtoTeltonikaCodec12 Protocol = "teltonika_codec12"
+	ProtoTeltonikaCodec13 Protocol = "teltonika_codec13"
+	ProtoTeltonikaCodec14 Protocol = "teltonika_codec14"
 	ProtoQueclink         Protocol = "queclink_atrack"
 	ProtoGT06             Protocol = "concox_gt06"
 	ProtoCalAmp           Protocol = "calamp_lmdirect"
@@ -78,13 +80,14 @@ type GNSSElement struct {
 
 // IOElement holds one decoded vendor AVL or sensor telemetry attribute.
 type IOElement struct {
-	ID       uint16 `json:"id"`
-	Size     int    `json:"size"`
-	Signed   bool   `json:"signed,omitempty"`
-	IntVal   int64  `json:"int_val,omitempty"`
-	UintVal  uint64 `json:"uint_val,omitempty"`
-	BytesHex string `json:"bytes_hex,omitempty"`
-	RawStr   string `json:"raw_str,omitempty"`
+	ID          uint16 `json:"id"`
+	Size        int    `json:"size"`
+	Signed      bool   `json:"signed,omitempty"`
+	VariableLen bool   `json:"variable_len,omitempty"`
+	IntVal      int64  `json:"int_val,omitempty"`
+	UintVal     uint64 `json:"uint_val,omitempty"`
+	BytesHex    string `json:"bytes_hex,omitempty"`
+	RawStr      string `json:"raw_str,omitempty"`
 }
 
 // IMEIInfo summarizes 15-digit IMEI structure and Luhn check digit validity.

@@ -163,7 +163,7 @@
     "expect_ok": true,
     "expect_crc_ok": true,
     "expect_proto": "teltonika_codec12",
-    "expect_ack_hex": "00000001",
+    "expect_ack_hex": "",
     "expect_records": 0,
     "expect_command_text": "setdigout 11"
   },

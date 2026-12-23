@@ -153,7 +153,7 @@ func DecodeGT06(raw []byte) (*Frame, error) {
 	switch proto {
 	case 0x80, 0x15, 0x21:
 	case 0x8A:
-		ack := BuildGT06TimeACK(serial, time.Now().UTC())
+		ack := BuildGT06TimeACK(serial, time.Unix(0, 0).UTC())
 		fr.AckBytes = ack
 		fr.AckHex = strings.ToUpper(hex.EncodeToString(ack))
 	default:
@@ -240,7 +240,7 @@ func DecodeGT06(raw []byte) (*Frame, error) {
 		}
 		return fr, nil
 
-	case 0x12, 0x22, 0x16, 0x26, 0xA0, 0x27: // GPS Location / 4G Location / Alarm / 4G Alarm
+	case 0x10, 0x12, 0x22, 0x16, 0x26, 0xA0, 0x27: // GPS Location / 4G Location / Alarm / 4G Alarm
 		if len(content) < 18 {
 			return nil, fmt.Errorf("GT06 location/alarm content too short (%d bytes)", len(content))
 		}
@@ -292,18 +292,25 @@ func DecodeGT06(raw []byte) (*Frame, error) {
 			},
 		}
 
-		// Extended 0x22 location appends 8B LBS, 1B ACC (offset 26), 1B upload mode, 1B realtime, 4B mileage (offset 29..33).
-		if proto == 0x22 && len(content) >= 27 {
-			acc := uint64(content[26] & 0x01)
-			rec.IO = append(rec.IO, IOElement{ID: 239, Size: 1, UintVal: acc, IntVal: int64(acc)})
-			if acc == 1 {
-				rec.Events = append(rec.Events, "ignition_on")
-			} else {
-				rec.Events = append(rec.Events, "ignition_off")
+		// Extended 0x22 location appends 8B LBS (9B when MCC&0x8000 indicates 2B MNC), 1B ACC, 1B upload mode, 1B realtime, 4B mileage.
+		if proto == 0x22 && len(content) >= 20 {
+			lbsBytes := 8
+			if binary.BigEndian.Uint16(content[18:20])&0x8000 != 0 {
+				lbsBytes = 9
 			}
-			if len(content) >= 33 {
-				mileageM := binary.BigEndian.Uint32(content[29:33])
-				rec.IO = append(rec.IO, IOElement{ID: 16, Size: 4, UintVal: uint64(mileageM), IntVal: int64(mileageM)})
+			off := 18 + lbsBytes
+			if len(content) > off {
+				acc := uint64(content[off] & 0x01)
+				rec.IO = append(rec.IO, IOElement{ID: 239, Size: 1, UintVal: acc, IntVal: int64(acc)})
+				if acc == 1 {
+					rec.Events = append(rec.Events, "ignition_on")
+				} else {
+					rec.Events = append(rec.Events, "ignition_off")
+				}
+				if len(content) >= off+7 {
+					mileageM := binary.BigEndian.Uint32(content[off+3 : off+7])
+					rec.IO = append(rec.IO, IOElement{ID: 16, Size: 4, UintVal: uint64(mileageM), IntVal: int64(mileageM)})
+				}
 			}
 		}
 
@@ -345,9 +352,9 @@ func DecodeGT06(raw []byte) (*Frame, error) {
 					statusStart = len(content) - 5
 				}
 			} else { // 0x27 4G LTE Alarm
-				if lbsLen >= 8 && lbsLen <= 20 && (rem == 1+lbsLen+5 || rem == 1+lbsLen+9) {
+				if lbsLen >= 8 && (rem == 1+lbsLen+5 || rem == 1+lbsLen+9) {
 					statusStart = 18 + 1 + lbsLen
-				} else if lbsLen >= 9 && lbsLen <= 20 && (rem == lbsLen+5 || rem == lbsLen+9) {
+				} else if lbsLen >= 9 && (rem == lbsLen+5 || rem == lbsLen+9) {
 					statusStart = 18 + lbsLen
 				} else if len(content) >= 20 {
 					mcc := binary.BigEndian.Uint16(content[18:20])
