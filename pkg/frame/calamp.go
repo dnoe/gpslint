@@ -100,16 +100,23 @@ func parseCalAmpOptions(raw []byte) (calAmpOptions, bool, error) {
 				return out, true, fmt.Errorf("truncated option 0x%02X", flag)
 			}
 			fLen := int(raw[pos])
-			pos += 1 + fLen
-			if pos > len(raw) {
+			pos++
+			if pos+fLen > len(raw) {
 				return out, true, fmt.Errorf("truncated option 0x%02X bytes", flag)
 			}
+			if fLen > 0 {
+				out.extSensitive = append(out.extSensitive, byteSpan{offset: pos, length: fLen})
+			}
+			pos += fLen
 		}
 	}
 
 	// Bit 6 (0x40): length-prefixed option extension bitmask bytes + TLVs.
 	hasExt := opts&0x40 != 0
-	for depth := 0; hasExt && depth < 8; depth++ {
+	for depth := 0; hasExt; depth++ {
+		if depth >= 8 {
+			return out, false, fmt.Errorf("calamp option extension depth exceeded")
+		}
 		if pos >= len(raw) {
 			return out, true, fmt.Errorf("truncated option extension length")
 		}
@@ -123,7 +130,7 @@ func parseCalAmpOptions(raw []byte) (calAmpOptions, bool, error) {
 		}
 		extMaskBytes := raw[pos : pos+extLen]
 		pos += extLen
-		for maskIdx, extMask := range extMaskBytes {
+		for _, extMask := range extMaskBytes {
 			for _, flag := range []byte{0x01, 0x02, 0x04, 0x08, 0x10, 0x20} {
 				if extMask&flag != 0 {
 					if pos >= len(raw) {
@@ -134,7 +141,7 @@ func parseCalAmpOptions(raw []byte) (calAmpOptions, bool, error) {
 					if pos+fLen > len(raw) {
 						return out, true, fmt.Errorf("truncated ext option 0x%02X bytes", flag)
 					}
-					if maskIdx == 0 && (flag == 0x01 || flag == 0x02) {
+					if fLen > 0 {
 						out.extSensitive = append(out.extSensitive, byteSpan{offset: pos, length: fLen})
 					}
 					pos += fLen
@@ -305,22 +312,23 @@ func DecodeCalAmp(raw []byte) (*Frame, error) {
 		case len(mobileIDBytes) == 8:
 			if dec, err := DecodeIMEIBCD(mobileIDBytes); err == nil {
 				deviceID = dec
-				imei = dec
-			} else if dID, decIMEI, ok := DecodeCalAmpBCD(mobileIDBytes); ok {
+			} else if dID, _, ok := DecodeCalAmpBCD(mobileIDBytes); ok {
 				deviceID = dID
-				imei = decIMEI
 			} else {
 				deviceID = strings.ToUpper(hex.EncodeToString(mobileIDBytes))
 			}
 		default:
-			if dID, decIMEI, ok := DecodeCalAmpBCD(mobileIDBytes); ok {
+			if dID, _, ok := DecodeCalAmpBCD(mobileIDBytes); ok {
 				deviceID = dID
-				imei = decIMEI
 			} else {
 				deviceID = strings.ToUpper(hex.EncodeToString(mobileIDBytes))
 			}
 		}
-		if imei == "" && len(deviceID) == 15 && allDigits(deviceID) {
+		if hasType {
+			if mobileIDType == 2 || (mobileIDType == 4 && len(deviceID) == 15 && allDigits(deviceID)) {
+				imei = deviceID
+			}
+		} else if len(deviceID) == 15 && allDigits(deviceID) {
 			imei = deviceID
 		}
 	}
@@ -330,6 +338,9 @@ func DecodeCalAmp(raw []byte) (*Frame, error) {
 		return nil, fmt.Errorf("calamp missing 4-byte message header")
 	}
 	serviceType := raw[pos]
+	if serviceType > 2 {
+		return nil, fmt.Errorf("invalid calamp service type %d (expected 0..2)", serviceType)
+	}
 	msgType := raw[pos+1]
 	seq := binary.BigEndian.Uint16(raw[pos+2 : pos+4])
 	pos += 4
@@ -360,16 +371,38 @@ func DecodeCalAmp(raw []byte) (*Frame, error) {
 
 	switch msgType {
 	case 0: // Null Message (keepalive / heartbeat)
+		if pos != len(raw) {
+			return nil, fmt.Errorf("calamp null message has %d unexpected trailing bytes", len(raw)-pos)
+		}
 		fr.IsHeartbeat = true
 		return fr, nil
 
-	case 1, 3: // Type 1 = ACK/NAK, Type 3 = ID Report
+	case 1: // Type 1 = ACK/NAK (0..6B body)
+		if len(raw)-pos > 6 {
+			return nil, fmt.Errorf("calamp ACK/NAK message invalid body length %d (expected <= 6)", len(raw)-pos)
+		}
+		fr.IsHandshakeOnly = true
+		return fr, nil
+
+	case 3: // Type 3 = ID Report (variable length)
 		fr.IsHandshakeOnly = true
 		return fr, nil
 
 	case 2, 8: // Type 2 = Event Report, Type 8 = Locate Report
 		if pos+26 > len(raw) {
 			return nil, fmt.Errorf("calamp event report too short (%d payload bytes)", len(raw)-pos)
+		}
+		rem := len(raw) - pos
+		accOff := 36
+		if msgType == 2 {
+			accOff = 38
+		}
+		if rem >= accOff+2 {
+			accCount := int(raw[pos+accOff] & 0x3F)
+			expected := accOff + 2 + accCount*4
+			if rem != expected {
+				return nil, fmt.Errorf("calamp type %d body length mismatch: got %d, expected %d", msgType, rem, expected)
+			}
 		}
 		updateTime := binary.BigEndian.Uint32(raw[pos : pos+4])
 		// timeOfFix at pos+4..pos+8
@@ -430,9 +463,9 @@ func DecodeCalAmp(raw []byte) (*Frame, error) {
 		}
 		fr.Records = []Record{rec}
 
-	case 10: // Mini Event Report (compressed 19+ bytes)
-		if pos+19 > len(raw) {
-			return nil, fmt.Errorf("calamp mini event report too short (%d payload bytes)", len(raw)-pos)
+	case 10: // Mini Event Report (compressed 19 bytes)
+		if len(raw)-pos != 19 {
+			return nil, fmt.Errorf("calamp mini event report invalid length (%d payload bytes, expected 19)", len(raw)-pos)
 		}
 		updateTime := binary.BigEndian.Uint32(raw[pos : pos+4])
 		latE7 := int64(int32(binary.BigEndian.Uint32(raw[pos+4 : pos+8])))
@@ -466,6 +499,8 @@ func DecodeCalAmp(raw []byte) (*Frame, error) {
 				FixValid:    !fixInvalid && (latE7 != 0 || lonE7 != 0),
 			},
 		}}
+	default:
+		return nil, fmt.Errorf("unsupported calamp message type %d", msgType)
 	}
 
 	return fr, nil

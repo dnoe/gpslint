@@ -25,13 +25,15 @@ func scrubTeltonikaRecords(records []Record) {
 		for j := range records[i].IO {
 			el := &records[i].IO[j]
 			switch el.ID {
-			case 11, 14, 76, 77, 78, 79, 80, 205, 206, 207, 238, 241, 636: // ICCID1/2, 1-Wire ROM IDs, iButton, Cell ID/LAC/PLMN, RFID, User ID
+			case 11, 14, 76, 77, 78, 79, 80, 195, 196, 197, 198, 205, 206, 207, 218, 219, 220, 221, 238, 241, 636: // ICCID/IMSI, 1-Wire ROM IDs, Tachograph Driver 1/2, iButton, Cell ID/LAC/PLMN, RFID, User ID
 				el.UintVal = 0
 				el.IntVal = 0
 				if el.BytesHex != "" {
 					el.BytesHex = strings.Repeat("0", len(el.BytesHex))
 				}
-			case 256, 385, 387: // VIN, BLE Beacon MACs, ISO6709 Coordinates
+			case 256, 331, 332, 333, 334, 385, 387, 403, 548, 871, 11317: // VIN, BLE MACs/lists, ISO6709, Driver Name
+				el.UintVal = 0
+				el.IntVal = 0
 				if el.BytesHex != "" {
 					el.BytesHex = strings.Repeat("0", len(el.BytesHex))
 				}
@@ -71,6 +73,21 @@ func Redact(raw []byte, hint Protocol) ([]byte, error) {
 		if len(fields) > 3 && strings.TrimSpace(fields[3]) != "" {
 			fields[3] = "REDACTED"
 		}
+		// Scrub sensitive non-GNSS report payloads and +ACK command echoes completely.
+		scrubAllPayload := strings.HasPrefix(fields[0], "+ACK:GT") && fr.ReportType != "GTHBD"
+		switch fr.ReportType {
+		case "GTCID", "GTINF", "GTLBS", "GTGSM", "GTWIF", "GTIDA", "GTCAN", "GTBDA", "GTBLE":
+			scrubAllPayload = true
+		}
+		if scrubAllPayload {
+			for i := 3; i < len(fields)-2; i++ {
+				if strings.TrimSpace(fields[i]) != "" {
+					fields[i] = "0"
+				}
+			}
+			red := []byte(strings.Join(fields, ",") + "$")
+			return encodeMaybeHex(red, isHex), nil
+		}
 		tailGuard := 2
 		if (fr.ReportType == "GTFRI" || fr.ReportType == "GTERI") && len(fields) >= 20 {
 			tailGuard = 4
@@ -80,6 +97,19 @@ func Redact(raw []byte, hint Protocol) ([]byte, error) {
 				fields[i-2] = "-122.000000"
 				fields[i-1] = "37.000000"
 				for k := 1; k <= 4 && i+k < len(fields)-tailGuard; k++ {
+					if strings.TrimSpace(fields[i+k]) != "" {
+						fields[i+k] = "0000"
+					}
+				}
+				i += 4
+				continue
+			}
+			// Indoor / no-fix tuple: empty Lon,Lat,Timestamp followed by MCC,MNC,LAC,CellID
+			if strings.TrimSpace(fields[i-2]) == "" &&
+				strings.TrimSpace(fields[i-1]) == "" &&
+				strings.TrimSpace(fields[i]) == "" &&
+				i+4 < len(fields)-tailGuard {
+				for k := 1; k <= 4; k++ {
 					if strings.TrimSpace(fields[i+k]) != "" {
 						fields[i+k] = "0000"
 					}
@@ -156,12 +186,13 @@ func Redact(raw []byte, hint Protocol) ([]byte, error) {
 		crcEnd := 2 + lenFieldBytes + pktLen - 2
 		contentEnd := crcEnd - 2
 		switch fr.GT06Proto {
+		case 0x13, 0x23, 0x8A: // Heartbeat / UTC time calibration (no PII)
 		case 0x01:
 			if contentStart+8 <= contentEnd {
 				bcd, _ := EncodeIMEIBCD(SyntheticSafeIMEI)
 				copy(out[contentStart:contentStart+8], bcd)
 			}
-		case 0x12, 0x22, 0x16, 0x26, 0xA0, 0x27:
+		case 0x10, 0x12, 0x22, 0x16, 0x26, 0xA0, 0x27, 0x1A, 0x2A:
 			if contentStart+18 <= contentEnd {
 				binary.BigEndian.PutUint32(out[contentStart+7:contentStart+11], 66600000)
 				binary.BigEndian.PutUint32(out[contentStart+11:contentStart+15], 219600000)
@@ -288,6 +319,16 @@ func Redact(raw []byte, hint Protocol) ([]byte, error) {
 			binary.BigEndian.PutUint16(rebuilt[ce:ce+2], CRCITU(rebuilt[2:ce]))
 			rebuilt[ce+2], rebuilt[ce+3] = 0x0D, 0x0A
 			return encodeMaybeHex(rebuilt, isHex), nil
+		case 0x94: // Info transfer (IMSI/ICCID/IMEI/battery)
+			if contentStart+1 < contentEnd {
+				clear(out[contentStart+1 : contentEnd])
+			}
+		case 0x17, 0x2C, 0x69, 0x18, 0x28: // WiFi BSSIDs / Multi-cell LBS
+			if contentStart+6 < contentEnd {
+				clear(out[contentStart+6 : contentEnd])
+			}
+		default:
+			return nil, fmt.Errorf("cannot redact unsupported GT06 protocol 0x%02X", fr.GT06Proto)
 		}
 		crc := CRCITU(out[2:crcEnd])
 		binary.BigEndian.PutUint16(out[crcEnd:crcEnd+2], crc)
@@ -306,6 +347,14 @@ func Redact(raw []byte, hint Protocol) ([]byte, error) {
 		}
 		if o.idLen > 0 && o.idOffset+o.idLen <= len(body) {
 			switch {
+			case o.hasType && o.mobileIDType == 4:
+				if o.idLen == 15 {
+					copy(body[o.idOffset:o.idOffset+15], []byte(SyntheticSafeIMEI))
+				} else {
+					for k := o.idOffset; k < o.idOffset+o.idLen; k++ {
+						body[k] = '0'
+					}
+				}
 			case o.idLen == 8:
 				var bcd []byte
 				if body[o.idOffset+7]&0x0F == 0x0F {
@@ -314,12 +363,8 @@ func Redact(raw []byte, hint Protocol) ([]byte, error) {
 					bcd, _ = EncodeIMEIBCD(SyntheticSafeIMEI)
 				}
 				copy(body[o.idOffset:o.idOffset+8], bcd)
-			case o.idLen == 15 && ((o.hasType && o.mobileIDType == 4) || allDigits(string(o.mobileIDBytes))):
+			case o.idLen == 15 && allDigits(string(o.mobileIDBytes)):
 				copy(body[o.idOffset:o.idOffset+15], []byte(SyntheticSafeIMEI))
-			case o.hasType && o.mobileIDType == 4:
-				for k := o.idOffset; k < o.idOffset+o.idLen; k++ {
-					body[k] = '0'
-				}
 			default:
 				clear(body[o.idOffset : o.idOffset+o.idLen])
 			}
@@ -336,6 +381,13 @@ func Redact(raw []byte, hint Protocol) ([]byte, error) {
 		}
 		hdrPos := o.pos + 4
 		switch fr.ReportType {
+		case "LMDirect_Type0", "LMDirect_Type1":
+			// Keepalive / ACK body contains no PII.
+		case "LMDirect_Type3":
+			// ID Report (ESN/IMEI/ICCID/firmware strings).
+			if hdrPos < len(body) {
+				clear(body[hdrPos:])
+			}
 		case "LMDirect_Type2", "LMDirect_Type8":
 			if hdrPos+16 <= len(body) {
 				binary.BigEndian.PutUint32(body[hdrPos+8:hdrPos+12], uint32FromInt32(syntheticLatE7))
@@ -346,6 +398,8 @@ func Redact(raw []byte, hint Protocol) ([]byte, error) {
 				binary.BigEndian.PutUint32(body[hdrPos+4:hdrPos+8], uint32FromInt32(syntheticLatE7))
 				binary.BigEndian.PutUint32(body[hdrPos+8:hdrPos+12], uint32FromInt32(syntheticLonE7))
 			}
+		default:
+			return nil, fmt.Errorf("cannot redact unsupported CalAmp report type %s", fr.ReportType)
 		}
 		if modeA {
 			framed := make([]byte, 2+len(body))

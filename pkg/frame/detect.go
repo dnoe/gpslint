@@ -128,6 +128,25 @@ func isTeltonikaUDPLike(wire []byte) bool {
 	return teltonikaProtoName(wire[23]) != ProtoUnknown
 }
 
+func isPlausibleCalAmp(wire []byte) bool {
+	if len(wire) < 7 || (wire[0]&0x80) == 0 {
+		return false
+	}
+	o, _, err := parseCalAmpOptions(wire)
+	if err != nil || o.pos+4 > len(wire) {
+		return false
+	}
+	if wire[o.pos] > 2 {
+		return false
+	}
+	switch wire[o.pos+1] {
+	case 0, 1, 2, 3, 8, 10:
+		return true
+	default:
+		return false
+	}
+}
+
 // DetectProtocol identifies the tracker protocol from raw wire bytes.
 func DetectProtocol(wire []byte) Protocol {
 	trimmed := bytes.TrimSpace(wire)
@@ -148,10 +167,10 @@ func DetectProtocol(wire []byte) Protocol {
 	if isTeltonikaUDPLike(wire) {
 		return teltonikaProtoName(wire[23])
 	}
-	if len(wire) >= 7 && (wire[0]&0x80) != 0 {
+	if isPlausibleCalAmp(wire) {
 		return ProtoCalAmp
 	}
-	if _, ok := unwrapCalAmpModeA(wire); ok {
+	if inner, ok := unwrapCalAmpModeA(wire); ok && isPlausibleCalAmp(inner) {
 		return ProtoCalAmp
 	}
 	return ProtoUnknown

@@ -49,7 +49,23 @@ func DecodeQueclink(raw []byte) (*Frame, error) {
 	_, reportType, _ := strings.Cut(fields[0], ":")
 	protoVer := strings.TrimSpace(fields[1])
 	imei := strings.TrimSpace(fields[2])
-	countHex := fields[len(fields)-1]
+	if imei == "" {
+		return nil, fmt.Errorf("queclink frame missing device IMEI/ID")
+	}
+	countHex := strings.TrimSpace(fields[len(fields)-1])
+	if len(countHex) != 4 || !isHexAll(countHex) {
+		return nil, fmt.Errorf("queclink frame invalid 4-hex count %q", countHex)
+	}
+	sendTimeStr := strings.TrimSpace(fields[len(fields)-2])
+	if len(sendTimeStr) != 14 || !allDigits(sendTimeStr) {
+		return nil, fmt.Errorf("queclink frame invalid 14-digit send time %q", sendTimeStr)
+	}
+	if _, err := time.Parse("20060102150405", sendTimeStr); err != nil {
+		return nil, fmt.Errorf("queclink frame unparseable send time %q", sendTimeStr)
+	}
+	if (reportType == "GTFRI" || reportType == "GTERI") && len(fields) < 20 {
+		return nil, fmt.Errorf("queclink %s packet too short (%d fields, need >= 20)", reportType, len(fields))
+	}
 
 	var ackASCII string
 	switch {
@@ -133,6 +149,19 @@ func isQueclinkNoFixAt(fields []string, ptStart int) bool {
 		return true
 	}
 	return false
+}
+
+func isHexAll(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
 }
 
 func isHexShort(s string) bool {
