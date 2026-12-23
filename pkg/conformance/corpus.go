@@ -26,10 +26,10 @@ type GoldenCase struct {
 	ExpectAckHex      string         `json:"expect_ack_hex,omitempty"`
 	ExpectAckText     string         `json:"expect_ack_ascii,omitempty"`
 	ExpectRecords     int            `json:"expect_records"`
-	ExpectLatE7       int64          `json:"expect_lat_e7,omitempty"`
-	ExpectLonE7       int64          `json:"expect_lon_e7,omitempty"`
+	ExpectLatE7       *int64         `json:"expect_lat_e7,omitempty"`
+	ExpectLonE7       *int64         `json:"expect_lon_e7,omitempty"`
 	ExpectFixValid    *bool          `json:"expect_fix_valid,omitempty"`
-	ExpectAlarmCode   uint8          `json:"expect_alarm_code,omitempty"`
+	ExpectAlarmCode   *uint8         `json:"expect_alarm_code,omitempty"`
 	ExpectEvents      []string       `json:"expect_events,omitempty"`
 	ExpectErrorCode   string         `json:"expect_error_code,omitempty"`
 	ExpectCommandText string         `json:"expect_command_text,omitempty"`

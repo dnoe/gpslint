@@ -89,6 +89,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 
 	var corpus [][]byte
+	var corpusIMEIs []string
+	seenIMEI := make(map[string]struct{})
 	for i := 0; ; i++ {
 		if maxIter > 0 && i >= maxIter {
 			break
@@ -108,6 +110,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 			hint = gen.Hint
 			origIMEI = gen.OrigIMEI
 			rep.ValidGenerated++
+			if gen.OrigIMEI != "" && gen.OrigIMEI != frame.SyntheticSafeIMEI {
+				if _, exists := seenIMEI[gen.OrigIMEI]; !exists && len(corpusIMEIs) < 256 {
+					seenIMEI[gen.OrigIMEI] = struct{}{}
+					corpusIMEIs = append(corpusIMEIs, gen.OrigIMEI)
+				}
+			}
 			if len(corpus) < 256 {
 				corpus = append(corpus, append([]byte(nil), sample...))
 			} else {
@@ -124,7 +132,13 @@ func run(args []string, stdout, stderr io.Writer) int {
 		if isValidSeed && rng.IntN(2) == 0 {
 			checkHint = hint
 		}
-		chkOK, redOK, err := fuzzgen.CheckInvariants(sample, checkHint, origIMEI)
+		var checkIMEIs []string
+		if isValidSeed && origIMEI != "" {
+			checkIMEIs = []string{origIMEI}
+		} else if len(corpusIMEIs) > 0 {
+			checkIMEIs = corpusIMEIs
+		}
+		chkOK, redOK, err := fuzzgen.CheckInvariantsWithIMEIs(sample, checkHint, checkIMEIs)
 		if chkOK {
 			rep.CheckOK++
 		}
@@ -140,8 +154,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 			saveCrash(*crashDir, s, i, sample, err)
 		}
 
-		// When a valid seed is generated and passes, occasionally fuzz TCP/UDP live targets.
-		if *tcpTarget != "" && i%10 == 0 {
+		// Decouple socket fuzz cadence (every 7th) from valid seed generation (every 5th)
+		// so both valid and mutated frames are exercised against live TCP/UDP targets.
+		if *tcpTarget != "" && i%7 == 0 {
 			if terr := fuzzTCPSocket(rng, *tcpTarget, sample); terr != nil {
 				rep.Failures++
 				if len(rep.Errors) < 20 {
@@ -151,7 +166,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 				rep.TCPSent++
 			}
 		}
-		if *udpTarget != "" && i%10 == 0 {
+		if *udpTarget != "" && i%7 == 0 {
 			if uerr := fuzzUDPSocket(*udpTarget, sample); uerr != nil {
 				rep.Failures++
 				if len(rep.Errors) < 20 {

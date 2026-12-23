@@ -93,6 +93,8 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 	if prof == "" {
 		if cfg.BaseURL != "" && cfg.APIKey != "" {
 			prof = "all"
+		} else if cfg.RequireAuth && (cfg.BaseURL != "" || cfg.WebURL != "") {
+			prof = "zero-cost"
 		} else if cfg.BaseURL != "" || cfg.WebURL != "" {
 			prof = "public"
 		} else {
@@ -136,6 +138,10 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 
 	runOfflineChecks(corpus, record)
 
+	if cfg.RequireAuth && prof == "offline" && cfg.APIKey == "" {
+		record(CheckResult{Name: "auth/api_key_required", Category: "auth", Passed: false, Detail: "API key required when --require-auth is set"})
+	}
+
 	if prof == "public" || prof == "zero-cost" || prof == "all" {
 		client := cfg.HTTPClient
 		if client == nil {
@@ -149,7 +155,10 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 		if webURL != "" {
 			runPublicChecks(ctx, client, webURL, apiURL, corpus, record)
 		}
-		if apiURL != "" && (prof == "zero-cost" || prof == "all") && (cfg.APIKey != "" || cfg.RequireAuth) {
+		if prof == "public" && cfg.RequireAuth && cfg.APIKey == "" {
+			record(CheckResult{Name: "auth/api_key_required", Category: "auth", Passed: false, Detail: "API key required when --require-auth is set"})
+		}
+		if apiURL != "" && (prof == "zero-cost" || prof == "all") && (cfg.APIKey != "" || cfg.RequireAuth || cfg.StrictBilling) {
 			runAuthenticatedChecks(ctx, client, apiURL, cfg.APIKey, prof == "all", cfg.StrictBilling, record)
 		}
 	}
@@ -233,17 +242,17 @@ func runOfflineChecks(corpus *Corpus, record func(CheckResult)) {
 				}
 				if len(fr.Records) > 0 {
 					r0 := fr.Records[0]
-					if gc.ExpectLatE7 != 0 && r0.GNSS.LatE7 != gc.ExpectLatE7 {
-						return fmt.Errorf("lat_e7=%d want %d", r0.GNSS.LatE7, gc.ExpectLatE7)
+					if gc.ExpectLatE7 != nil && r0.GNSS.LatE7 != *gc.ExpectLatE7 {
+						return fmt.Errorf("lat_e7=%d want %d", r0.GNSS.LatE7, *gc.ExpectLatE7)
 					}
-					if gc.ExpectLonE7 != 0 && r0.GNSS.LonE7 != gc.ExpectLonE7 {
-						return fmt.Errorf("lon_e7=%d want %d", r0.GNSS.LonE7, gc.ExpectLonE7)
+					if gc.ExpectLonE7 != nil && r0.GNSS.LonE7 != *gc.ExpectLonE7 {
+						return fmt.Errorf("lon_e7=%d want %d", r0.GNSS.LonE7, *gc.ExpectLonE7)
 					}
 					if gc.ExpectFixValid != nil && r0.GNSS.FixValid != *gc.ExpectFixValid {
 						return fmt.Errorf("fix_valid=%v want %v", r0.GNSS.FixValid, *gc.ExpectFixValid)
 					}
-					if gc.ExpectAlarmCode != 0 && r0.AlarmCode != gc.ExpectAlarmCode {
-						return fmt.Errorf("alarm_code=%d want %d", r0.AlarmCode, gc.ExpectAlarmCode)
+					if gc.ExpectAlarmCode != nil && r0.AlarmCode != *gc.ExpectAlarmCode {
+						return fmt.Errorf("alarm_code=%d want %d", r0.AlarmCode, *gc.ExpectAlarmCode)
 					}
 					for _, wantEv := range gc.ExpectEvents {
 						hasEv := false
@@ -270,6 +279,12 @@ func runOfflineChecks(corpus *Corpus, record func(CheckResult)) {
 					redWire, _ := frame.NormalizeInput(redacted)
 					if bytes.Contains(redWire, []byte(fr.IMEI)) {
 						return fmt.Errorf("original IMEI %s leaked in redacted packet", fr.IMEI)
+					}
+					if bcd, berr := frame.EncodeIMEIBCD(fr.IMEI); berr == nil && bytes.Contains(redWire, bcd) {
+						return fmt.Errorf("original BCD IMEI %s leaked in redacted packet", fr.IMEI)
+					}
+					if bcdF, berr := frame.EncodeIMEIBCDTrailingF(fr.IMEI); berr == nil && bytes.Contains(redWire, bcdF) {
+						return fmt.Errorf("original trailing-F BCD IMEI %s leaked in redacted packet", fr.IMEI)
 					}
 				}
 			}
@@ -427,6 +442,15 @@ func fetchUsageSnapshot(ctx context.Context, client *http.Client, apiURL, apiKey
 }
 
 func runAuthenticatedChecks(ctx context.Context, client *http.Client, apiURL, apiKey string, includeDecode, strictBilling bool, record func(CheckResult)) {
+	if strings.TrimSpace(apiKey) == "" {
+		record(CheckResult{
+			Name:     "auth/api_key_required",
+			Category: "auth",
+			Passed:   false,
+			Detail:   "API key is required for authenticated / strict-billing checks (set GPSHOOK_API_KEY or --api-key)",
+		})
+		return
+	}
 	var beforeUsage usageSnapshot
 	var haveBeforeUsage bool
 	record(timedCheck("auth/usage", "auth", func() error {
@@ -494,8 +518,8 @@ func runAuthenticatedChecks(ctx context.Context, client *http.Client, apiURL, ap
 				if afterUsage.PacketsUsed != beforeUsage.PacketsUsed {
 					return fmt.Errorf("zero-cost profile changed packets_used from %d to %d", beforeUsage.PacketsUsed, afterUsage.PacketsUsed)
 				}
-			} else if afterUsage.PacketsUsed < beforeUsage.PacketsUsed {
-				return fmt.Errorf("all profile packets_used decreased from %d to %d", beforeUsage.PacketsUsed, afterUsage.PacketsUsed)
+			} else if afterUsage.PacketsUsed < beforeUsage.PacketsUsed+2 {
+				return fmt.Errorf("all profile packets_used=%d, want >= %d (before=%d + 2 decodes)", afterUsage.PacketsUsed, beforeUsage.PacketsUsed+2, beforeUsage.PacketsUsed)
 			}
 			return nil
 		}))

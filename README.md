@@ -82,7 +82,7 @@ gpsconform --base-url http://127.0.0.1:8080 --tcp-addr 127.0.0.1:5027 --api-key 
 | --- | --- | --- |
 | Best for | Offline hex/ASCII decoding, CRC-16/IMEI verification, redaction, synthetic `replay` load tests & `gpslint mcp` | 24/7 hardware TCP/UDP ingestion (`in.gpshook.dev`), HMAC webhooks & remote tracker commands |
 | Fleet Hardware & Downlink | Local capture files & one-shot `replay` tests | Persistent TCP/UDP termination (`:5027` Teltonika, `:5005` Queclink, `:5023` GT06, `:5011` CalAmp), `gpshook.telemetry/v1` / GeoJSON webhooks, Codec 12 & `AT+GT` downlink |
-| Pricing & OEM Rights | `$0` (MIT open source) | `$0/mo` Sandbox (5 devices); `$19/mo` Starter (50 devices + `$0.40`/extra); `$79/mo` Fleet (300 devices + `$0.25`/extra); `$249/mo` Scale (1,500 devices + `$0.15`/extra); `$0/yr` OEM rights |
+| Pricing & OEM Rights | `$0` (MIT open source) | `$0/mo` Sandbox (5 devices); `$29/mo` Starter (50 devices + `$0.40`/extra); `$79/mo` Fleet (300 devices + `$0.25`/extra); `$249/mo` Scale (1,500 devices + `$0.15`/extra, includes `$0/yr` OEM rights) |
 
 ## Exit Codes (`gpslint`)
 

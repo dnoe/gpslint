@@ -397,6 +397,16 @@ func Mutate(rng *rand.Rand, base []byte, maxSize int) []byte {
 
 // CheckInvariants verifies parser/redactor invariants on any wire/text sample without panicking.
 func CheckInvariants(input []byte, hint frame.Protocol, origIMEI string) (checkOK, redactedOK bool, err error) {
+	var imeis []string
+	if origIMEI != "" {
+		imeis = []string{origIMEI}
+	}
+	return CheckInvariantsWithIMEIs(input, hint, imeis)
+}
+
+// CheckInvariantsWithIMEIs verifies parser/redactor invariants and checks for leaks of any
+// provided IMEI in ASCII, leading-zero BCD, or trailing-0xF BCD encodings.
+func CheckInvariantsWithIMEIs(input []byte, hint frame.Protocol, origIMEIs []string) (checkOK, redactedOK bool, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("PANIC: %v", r)
@@ -424,13 +434,19 @@ func CheckInvariants(input []byte, hint frame.Protocol, origIMEI string) (checkO
 		if rcerr != nil || !redRep.OK {
 			return true, false, fmt.Errorf("Check(Redact) failed (proto=%s): err=%v diags=%+v", fr.Protocol, rcerr, redRep)
 		}
-		if origIMEI != "" && origIMEI != frame.SyntheticSafeIMEI {
-			redWire, _ := frame.NormalizeInput(red)
+		redWire, _ := frame.NormalizeInput(red)
+		for _, origIMEI := range origIMEIs {
+			if origIMEI == "" || origIMEI == frame.SyntheticSafeIMEI {
+				continue
+			}
 			if bytes.Contains(redWire, []byte(origIMEI)) {
 				return true, false, fmt.Errorf("original ASCII IMEI %s leaked in Redact output (proto=%s)", origIMEI, fr.Protocol)
 			}
 			if bcd, berr := frame.EncodeIMEIBCD(origIMEI); berr == nil && bytes.Contains(redWire, bcd) {
 				return true, false, fmt.Errorf("original BCD IMEI %s leaked in Redact output (proto=%s)", origIMEI, fr.Protocol)
+			}
+			if bcdF, berr := frame.EncodeIMEIBCDTrailingF(origIMEI); berr == nil && bytes.Contains(redWire, bcdF) {
+				return true, false, fmt.Errorf("original trailing-F BCD IMEI %s leaked in Redact output (proto=%s)", origIMEI, fr.Protocol)
 			}
 		}
 		return true, true, nil

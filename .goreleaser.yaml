@@ -35,6 +35,20 @@ builds:
       - arm64
     ldflags:
       - -s -w -X main.version={{.Version}} -X main.commit={{.ShortCommit}}
+  - id: gpsfuzz
+    main: ./cmd/gpsfuzz
+    binary: gpsfuzz
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+      - darwin
+      - windows
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w -X main.version={{.Version}} -X main.commit={{.ShortCommit}}
 
 archives:
   - id: default
@@ -46,6 +60,20 @@ archives:
 
 checksum:
   name_template: "checksums.txt"
+
+brews:
+  - name: gpslint
+    repository:
+      owner: dnoe
+      name: homebrew-tap
+      token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
+    homepage: "https://gpshook.dev"
+    description: "Zero-dependency GPS tracker protocol decoder, redactor, replay tool, MCP server, and conformance suite"
+    license: "MIT"
+    install: |
+      bin.install "gpslint"
+      bin.install "gpsconform"
+      bin.install "gpsfuzz"
 
 release:
   github:

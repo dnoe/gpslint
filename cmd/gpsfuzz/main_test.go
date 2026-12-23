@@ -69,7 +69,7 @@ func TestGPSFuzzOfflineAndSockets(t *testing.T) {
 		"--tcp-target", ln.Addr().String(),
 		"--udp-target", pc.LocalAddr().String(),
 	}, &out, &errBuf)
-	if code != 0 || !strings.Contains(out.String(), "tcp_sent=10 udp_sent=10 failures=0") {
+	if code != 0 || !strings.Contains(out.String(), "tcp_sent=15 udp_sent=15 failures=0") {
 		t.Fatalf("socket fuzz failed code=%d out=%s err=%s", code, out.String(), errBuf.String())
 	}
 	if tcpConns.Load() == 0 {
