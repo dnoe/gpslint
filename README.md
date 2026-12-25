@@ -90,3 +90,14 @@ gpsconform --base-url http://127.0.0.1:8080 --tcp-addr 127.0.0.1:5027 --api-key 
 - `1`: Framing, length, record-count mismatch, `CRC-16/IBM` / `CRC-ITU` error, or invalid IMEI check digit detected.
 - `2`: CLI usage, socket connection, or file I/O error.
 - `3`: API spend cap / quota exceeded (`429`) or invalid API key (`401`).
+
+## GitHub Action
+
+Validate GPS tracker capture files offline in CI with `CRC-16` and IMEI Luhn checks:
+
+```yaml
+- uses: dnoe/gpslint@main
+  with:
+    files: "captures/*.hex"
+    proto: auto
+```
