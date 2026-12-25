@@ -209,6 +209,10 @@ func Redact(raw []byte, hint Protocol) ([]byte, error) {
 
 				content := out[contentStart:contentEnd]
 				switch fr.GT06Proto {
+				case 0x10, 0x1A, 0x2A:
+					if len(content) > 18 {
+						clear(content[18:])
+					}
 				case 0x12, 0x22:
 					if len(content) > 18 {
 						lbsBytes := 8

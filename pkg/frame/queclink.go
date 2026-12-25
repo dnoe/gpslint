@@ -230,7 +230,7 @@ func extractQueclinkRecords(reportType string, fields []string) []Record {
 	// GL-series GTFRI omits ExtPowerVoltage (Number at fields[6]).
 	if (reportType == "GTFRI" || reportType == "GTERI") && len(fields) >= 20 {
 		numIdx := 7
-		if reportType == "GTERI" && len(fields) > 8 && len(strings.TrimSpace(fields[4])) == 8 && isHexShort(strings.TrimSpace(fields[4])) {
+		if reportType == "GTERI" && len(fields) > 8 && len(strings.TrimSpace(fields[4])) == 8 && isHexAll(strings.TrimSpace(fields[4])) {
 			numIdx = 8
 		} else if reportType == "GTFRI" {
 			if _, err := strconv.Atoi(strings.TrimSpace(fields[7])); err != nil {
@@ -326,7 +326,7 @@ func extractQueclinkRecords(reportType string, fields []string) []Record {
 			batIdx = -1
 			for i := len(fields) - 3; i > mileageIdx && i >= 10; i-- {
 				cand := strings.TrimSpace(fields[i])
-				if len(cand) == 6 && isHexShort(cand) {
+				if len(cand) == 6 && isHexAll(cand) {
 					statusIdx = i
 					batIdx = i - 1
 					break
