@@ -138,3 +138,113 @@ func TestRedactGT06LoginTrailingPassword(t *testing.T) {
 		t.Fatalf("DecodeGT06(Redact(0x01)) got IMEI=%q err=%v", fr.IMEI, err)
 	}
 }
+
+func FuzzRedactCodec1314AndGT06Login(f *testing.F) {
+	f.Add(uint8(0), "352093089123458", "CANARY_SECRET_CMD_1234")
+	f.Add(uint8(1), "352093089123458", "CANARY_SECRET_CMD_5678")
+	f.Add(uint8(2), "352093089123458", "CANARY_PASSWORD_9999")
+	f.Fuzz(func(t *testing.T, kind uint8, imeiRaw string, secret string) {
+		if len(secret) < 6 {
+			secret = secret + "CANARY"
+		}
+		if len(secret) > 64 {
+			secret = secret[:64]
+		}
+		// Skip inputs equal to the redaction sentinel or all-zero bytes.
+		isAllZero := true
+		for i := 0; i < len(secret); i++ {
+			if secret[i] != 0 {
+				isAllZero = false
+				break
+			}
+		}
+		if isAllZero || secret == "REDACTED" {
+			t.Skip()
+		}
+		realIMEI := "352093089123458"
+		if len(imeiRaw) == 15 {
+			allDigits := true
+			for i := 0; i < 15; i++ {
+				if imeiRaw[i] < '0' || imeiRaw[i] > '9' {
+					allDigits = false
+					break
+				}
+			}
+			if allDigits {
+				realIMEI = imeiRaw
+			}
+		}
+		if _, err := EncodeIMEIBCD(realIMEI); err != nil {
+			t.Skip()
+		}
+		bcd, _ := EncodeIMEIBCD(realIMEI)
+		switch kind % 3 {
+		case 0: // Teltonika Codec 13 (0x0D)
+			payload := append([]byte{0x67, 0x6B, 0xAA, 0xBB}, []byte(secret)...)
+			raw := buildTeltonikaCmdFrame(0x0D, 0x06, [][]byte{payload})
+			red, rerr := Redact(raw, ProtoTeltonikaCodec13)
+			if rerr != nil {
+				t.Fatalf("Codec 13 Redact: %v", rerr)
+			}
+			fr13, ferr := DecodeTeltonika(red)
+			if ferr != nil || fr13.Command == nil || fr13.Command.Text != "REDACTED" {
+				t.Fatalf("Codec 13 Redact did not replace command text: %+v err=%v", fr13, ferr)
+			}
+			if chk, cerr := Check(red, ProtoTeltonikaCodec13); cerr != nil || !chk.OK || !chk.CRCOK {
+				t.Fatalf("Codec 13 Check(Redact) failed: %+v err=%v", chk, cerr)
+			}
+		case 1: // Teltonika Codec 14 (0x0E)
+			payload := append(append([]byte(nil), bcd...), []byte(secret)...)
+			raw := buildTeltonikaCmdFrame(0x0E, 0x05, [][]byte{payload})
+			red, rerr := Redact(raw, ProtoTeltonikaCodec14)
+			if rerr != nil {
+				t.Fatalf("Codec 14 Redact: %v", rerr)
+			}
+			fr14, ferr := DecodeTeltonika(red)
+			if ferr != nil || fr14.Command == nil || fr14.Command.Text != "REDACTED" {
+				t.Fatalf("Codec 14 Redact did not replace command text: %+v err=%v", fr14, ferr)
+			}
+			redIMEI := red[8+2+5 : 8+2+5+8]
+			if !bytes.Equal(redIMEI, mustEncodeSafeIMEIBCD()) {
+				t.Fatalf("Codec 14 embedded IMEI not replaced with safe BCD: %X", redIMEI)
+			}
+			if chk, cerr := Check(red, ProtoTeltonikaCodec14); cerr != nil || !chk.OK || !chk.CRCOK {
+				t.Fatalf("Codec 14 Check(Redact) failed: %+v err=%v", chk, cerr)
+			}
+		case 2: // GT06 0x01 Login with trailing password bytes
+			content := append(append([]byte(nil), bcd...), []byte(secret)...)
+			pktLen := 1 + len(content) + 4
+			if pktLen > 255 {
+				t.Skip()
+			}
+			raw := make([]byte, 2+1+pktLen+2)
+			raw[0], raw[1], raw[2], raw[3] = 0x78, 0x78, byte(pktLen), 0x01
+			copy(raw[4:], content)
+			sp := 4 + len(content)
+			binary.BigEndian.PutUint16(raw[sp:sp+2], 0x0011)
+			cp := sp + 2
+			binary.BigEndian.PutUint16(raw[cp:cp+2], CRCITU(raw[2:cp]))
+			raw[cp+2], raw[cp+3] = 0x0D, 0x0A
+			red, rerr := Redact(raw, ProtoGT06)
+			if rerr != nil {
+				t.Fatalf("GT06 0x01 Redact: %v", rerr)
+			}
+			redIMEI := red[4:12]
+			if !bytes.Equal(redIMEI, mustEncodeSafeIMEIBCD()) {
+				t.Fatalf("GT06 0x01 IMEI not replaced with safe BCD: %X", redIMEI)
+			}
+			redTail := red[12 : 12+len(secret)]
+			if !bytes.Equal(redTail, make([]byte, len(secret))) {
+				t.Fatalf("GT06 0x01 trailing password bytes not zeroed: %X", redTail)
+			}
+			if chk, cerr := Check(red, ProtoGT06); cerr != nil || !chk.OK || !chk.CRCOK {
+				t.Fatalf("GT06 0x01 Check(Redact) failed: %+v err=%v", chk, cerr)
+			}
+		}
+	})
+}
+
+func mustEncodeSafeIMEIBCD() []byte {
+	b, _ := EncodeIMEIBCD(SyntheticSafeIMEI)
+	return b
+}
