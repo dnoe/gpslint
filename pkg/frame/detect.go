@@ -193,7 +193,7 @@ func decodeWire(wire []byte, hint Protocol) (*Frame, error) {
 		return DecodeGT06(wire)
 	case ProtoCalAmp, "calamp":
 		return DecodeCalAmp(wire)
-	case ProtoTeltonikaCodec8, ProtoTeltonikaCodec8E, ProtoTeltonikaCodec16, ProtoTeltonikaCodec12, "teltonika":
+	case ProtoTeltonikaCodec8, ProtoTeltonikaCodec8E, ProtoTeltonikaCodec16, ProtoTeltonikaCodec12, ProtoTeltonikaCodec13, ProtoTeltonikaCodec14, "teltonika":
 		if len(wire) == 17 && wire[0] == 0x00 && wire[1] == 0x0F {
 			imei, valid, err := ParseTeltonikaHandshake(wire)
 			if err != nil {

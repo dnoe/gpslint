@@ -120,23 +120,44 @@ func Redact(raw []byte, hint Protocol) ([]byte, error) {
 		red := []byte(strings.Join(fields, ",") + "$")
 		return encodeMaybeHex(red, isHex), nil
 
-	case ProtoTeltonikaCodec8, ProtoTeltonikaCodec8E, ProtoTeltonikaCodec16, ProtoTeltonikaCodec12:
+	case ProtoTeltonikaCodec8, ProtoTeltonikaCodec8E, ProtoTeltonikaCodec16, ProtoTeltonikaCodec12, ProtoTeltonikaCodec13, ProtoTeltonikaCodec14:
 		if fr.IsHandshakeOnly && len(out) >= 17 && out[0] == 0x00 && out[1] == 0x0F {
 			copy(out[2:17], []byte(SyntheticSafeIMEI))
 			return encodeMaybeHex(out, isHex), nil
 		}
-		if fr.CodecID == 0x0C && fr.Command != nil {
-			qty := fr.Command.Quantity
-			if qty == 0 {
-				qty = 1
+		if fr.CodecID == 0x0C || fr.CodecID == 0x0D || fr.CodecID == 0x0E {
+			qty := uint8(1)
+			typeByte := byte(0x05)
+			if fr.Command != nil {
+				if fr.Command.Quantity > 0 {
+					qty = fr.Command.Quantity
+				}
+				if fr.Command.TypeByte != 0 {
+					typeByte = fr.Command.TypeByte
+				}
 			}
 			redText := []byte("REDACTED")
-			avl := make([]byte, 0, 2+int(qty)*(5+len(redText))+1)
-			avl = append(avl, 0x0C, qty)
+			var cmdPayload []byte
+			switch fr.CodecID {
+			case 0x0D:
+				// Codec 13 prepends a 4-byte Unix timestamp before command text.
+				cmdPayload = make([]byte, 4+len(redText))
+				copy(cmdPayload[4:], redText)
+			case 0x0E:
+				// Codec 14 prepends an 8-byte embedded IMEI before command text.
+				cmdPayload = make([]byte, 8+len(redText))
+				bcd, _ := EncodeIMEIBCD(SyntheticSafeIMEI)
+				copy(cmdPayload[:8], bcd)
+				copy(cmdPayload[8:], redText)
+			default:
+				cmdPayload = redText
+			}
+			avl := make([]byte, 0, 2+int(qty)*(5+len(cmdPayload))+1)
+			avl = append(avl, fr.CodecID, qty)
 			for i := 0; i < int(qty); i++ {
-				avl = append(avl, fr.Command.TypeByte)
-				avl = appendUint32(avl, uint32(len(redText)))
-				avl = append(avl, redText...)
+				avl = append(avl, typeByte)
+				avl = appendUint32(avl, uint32(len(cmdPayload)))
+				avl = append(avl, cmdPayload...)
 			}
 			avl = append(avl, qty)
 			if isTeltonikaUDPLike(out) {
@@ -197,6 +218,9 @@ func Redact(raw []byte, hint Protocol) ([]byte, error) {
 			if contentStart+8 <= contentEnd {
 				bcd, _ := EncodeIMEIBCD(SyntheticSafeIMEI)
 				copy(out[contentStart:contentStart+8], bcd)
+				if contentStart+8 < contentEnd {
+					clear(out[contentStart+8 : contentEnd])
+				}
 			}
 		case 0x10, 0x12, 0x22, 0x16, 0x26, 0xA0, 0x27, 0x1A, 0x2A:
 			if contentStart+18 <= contentEnd {
