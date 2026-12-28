@@ -80,3 +80,23 @@ func TestGT06RedactScrubsTrailingLBSFor101A2A(t *testing.T) {
 		}
 	}
 }
+
+func TestQueclinkRejectsEmbeddedNewline(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+	}{
+		{"cr_in_header", "+RESP:GT\rHBD,060100,358901234567890,20261223123457,0002$"},
+		{"lf_in_header", "+RESP:GT\nHBD,060100,358901234567890,20261223123457,0002$"},
+		{"crlf_in_imei", "+RESP:GTHBD,060100,35890123\r\n4567890,20261223123457,0002$"},
+		{"cr_in_imei", "+RESP:GTHBD,060100,35890123\r4567890,20261223123457,0002$"},
+		{"lf_in_field", "+RESP:GTHBD,060100,358901234567890,20261223\n123457,0002$"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := DecodeQueclink([]byte(tc.raw)); err == nil {
+				t.Fatalf("DecodeQueclink(%q) succeeded, want error", tc.raw)
+			}
+		})
+	}
+}

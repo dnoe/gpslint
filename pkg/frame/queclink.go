@@ -30,6 +30,9 @@ func BuildQueclinkHeartbeatSACK(protoVer, countHex string) string {
 // DecodeQueclink parses ASCII Queclink @Track frames (+RESP:GT..., +BUFF:GT..., +ACK:GT...).
 func DecodeQueclink(raw []byte) (*Frame, error) {
 	s := strings.TrimSpace(string(raw))
+	if strings.ContainsAny(s, "\r\n") {
+		return nil, fmt.Errorf("queclink frame contains embedded newline")
+	}
 	if !strings.HasSuffix(s, "$") {
 		return nil, fmt.Errorf("queclink frame must end with '$'")
 	}
